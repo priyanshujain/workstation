@@ -7,6 +7,7 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const REGISTER_TIMEOUT: Duration = Duration::from_secs(15);
 
 pub type Relay = WebSocketStream<MaybeTlsStream<TcpStream>>;
@@ -21,8 +22,10 @@ pub async fn connect(
     request
         .headers_mut()
         .insert(AGENT_SECRET_HEADER, secret.parse()?);
-    let (mut relay, _) = tokio_tungstenite::connect_async_with_config(request, None, true)
+    let connecting = tokio_tungstenite::connect_async_with_config(request, None, true);
+    let (mut relay, _) = tokio::time::timeout(CONNECT_TIMEOUT, connecting)
         .await
+        .with_context(|| format!("timed out connecting to the relay at {url}"))?
         .with_context(|| format!("could not connect to the relay at {url}"))?;
     send(&mut relay, hello).await?;
     let reply = tokio::time::timeout(REGISTER_TIMEOUT, handshake(&mut relay))
