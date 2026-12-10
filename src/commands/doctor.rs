@@ -985,6 +985,7 @@ mod os {
             ),
             Check::from_result("brews", brews(target)),
             Check::from_result("casks", casks(target)),
+            Check::from_result("taps", taps(target)),
             Check::from_result("remote login", remote_login(target)),
             Check::from_result("settings", super::defaults::check(target)),
             Check::from_result("power", power(target)),
@@ -1067,6 +1068,25 @@ mod os {
             .map(str::to_string)
             .collect();
         Ok(package_check("casks", &installed, &installed, &declared))
+    }
+
+    fn taps(target: &Target) -> Result<Check> {
+        let raw = output(
+            "nix",
+            &[
+                "eval",
+                "--json",
+                &option(target, "homebrew.taps"),
+                "--apply",
+                "map (t: t.name)",
+            ],
+        )?;
+        let declared: BTreeSet<String> = serde_json::from_str(&raw)?;
+        let installed: BTreeSet<String> = output("brew", &["tap"])?
+            .lines()
+            .map(str::to_string)
+            .collect();
+        Ok(package_check("taps", &installed, &installed, &declared))
     }
 
     fn remote_login(target: &Target) -> Result<Check> {
