@@ -4,22 +4,20 @@ use anyhow::Result;
 
 use super::apply::output;
 
+const DELETE_BATCH: usize = 500;
+
 pub fn collect() -> Result<Vec<String>> {
-    let dead = lines(&output("nix-store", &["--gc", "--print-dead"])?);
     let mut stuck = Vec::new();
     loop {
         let kept = closure(&stuck);
-        let deletable: Vec<&str> = dead
-            .iter()
-            .filter(|path| !kept.contains(*path))
-            .map(String::as_str)
+        let deletable: Vec<String> = lines(&output("nix-store", &["--gc", "--print-dead"])?)
+            .into_iter()
+            .filter(|path| !kept.contains(path))
             .collect();
         if deletable.is_empty() {
             return Ok(stuck);
         }
-        let mut args = vec!["--delete"];
-        args.extend(deletable);
-        let Err(err) = output("nix-store", &args) else {
+        let Err(err) = delete(&deletable) else {
             return Ok(stuck);
         };
         let failed = format!("{err:#}");
@@ -28,6 +26,15 @@ pub fn collect() -> Result<Vec<String>> {
             _ => return Err(err),
         }
     }
+}
+
+fn delete(paths: &[String]) -> Result<()> {
+    for batch in paths.chunks(DELETE_BATCH) {
+        let mut args = vec!["--delete"];
+        args.extend(batch.iter().map(String::as_str));
+        output("nix-store", &args)?;
+    }
+    Ok(())
 }
 
 fn undeletable_path(error: &str) -> Option<String> {
