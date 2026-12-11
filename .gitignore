@@ -27,3 +27,4 @@ secrets.decrypted.*
 
 # Personal learning notes
 /research/
+src-tauri/gen/
