@@ -152,9 +152,17 @@ pub fn sync(target: &Target, pins: Option<Pins>, named: &[String], dry_run: bool
 }
 
 fn collect_garbage() {
-    step("nix-collect-garbage");
-    if let Err(err) = run("nix-collect-garbage", &[]) {
-        println!("    {}", style(format!("skipped: {err:#}")).yellow());
+    step("nix-store --gc");
+    match super::garbage::collect() {
+        Ok(protected) => {
+            for path in protected {
+                println!(
+                    "    {}",
+                    style(format!("kept, macOS protects its app: {path}")).yellow()
+                );
+            }
+        }
+        Err(err) => println!("    {}", style(format!("skipped: {err:#}")).yellow()),
     }
 }
 
