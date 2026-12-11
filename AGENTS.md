@@ -16,6 +16,9 @@
     simple structure. A comment is allowed only when the code cannot say it, such as a
     `SAFETY:` note on `unsafe` or a non-obvious OS quirk, and then one short line.
   - No doc comments that restate what the name already says.
+  - Tests matter as much as code. Write a test only when it guards real behaviour that could
+    break; never a test that restates the implementation, checks a trivial parse or exists for
+    coverage. Every test must earn its place.
   - No hard-coded paths for specific applications or for one person's folder layout. wsctl is a
     generic tool; derive locations from OS conventions, XDG, app bundle metadata and the Nix
     configuration.
