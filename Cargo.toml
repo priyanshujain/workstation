@@ -11,6 +11,7 @@ members = [
     "crates/share-protocol",
     "crates/share-engine",
     "crates/share-relay",
+    "src-tauri",
 ]
 
 [workspace.package]
