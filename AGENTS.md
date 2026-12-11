@@ -7,7 +7,7 @@
   before you stop: commit and push it, revert it, or delete it. If it needs a decision, discuss it, then finish it.
 - A message with a question in it gets an answer only. Never act on it until I confirm.
 - Ask before any delete, archive or removal, every time. A blanket "yes" or "stop asking" never covers deletions.
-- Agent rules go in `AGENTS.md`, never `CLAUDE.md`. `CLAUDE.md` is only a symlink to it.
+- Agent rules go in `AGENTS.md`, never `CLAUDE.md`.
 
 ## Coding Guidelines
 
