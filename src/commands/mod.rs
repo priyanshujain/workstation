@@ -10,6 +10,7 @@ pub mod disk_clean;
 #[cfg(target_os = "macos")]
 pub mod display;
 pub mod doctor;
+pub mod garbage;
 pub mod outdated;
 #[cfg(target_os = "macos")]
 pub mod packages;
