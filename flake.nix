@@ -32,6 +32,8 @@
         {
           inherit wsctl;
           default = wsctl;
+        } // nixpkgs.lib.optionalAttrs pkgs.stdenv.isDarwin {
+          workstation-app = pkgs.callPackage ./nix/app.nix { src = self; };
         } // nixpkgs.lib.optionalAttrs pkgs.stdenv.isLinux {
           share-relay-image = pkgs.dockerTools.buildLayeredImage {
             name = "share-relay";
