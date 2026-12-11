@@ -1,10 +1,10 @@
 use std::collections::HashSet;
+use std::io::Write;
+use std::process::{Command, Stdio};
 
-use anyhow::Result;
+use anyhow::{Context, Result, bail};
 
 use super::apply::output;
-
-const DELETE_BATCH: usize = 500;
 
 pub fn collect() -> Result<Vec<String>> {
     let mut stuck = Vec::new();
@@ -29,10 +29,28 @@ pub fn collect() -> Result<Vec<String>> {
 }
 
 fn delete(paths: &[String]) -> Result<()> {
-    for batch in paths.chunks(DELETE_BATCH) {
-        let mut args = vec!["--delete"];
-        args.extend(batch.iter().map(String::as_str));
-        output("nix-store", &args)?;
+    let mut child = Command::new("nix")
+        .args([
+            "--extra-experimental-features",
+            "nix-command",
+            "store",
+            "delete",
+            "--stdin",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .context("could not run nix")?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin.write_all(paths.join("\n").as_bytes())?;
+    }
+    let out = child.wait_with_output()?;
+    if !out.status.success() {
+        bail!(
+            "nix store delete failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
     }
     Ok(())
 }
