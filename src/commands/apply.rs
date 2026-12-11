@@ -158,7 +158,7 @@ fn collect_garbage() {
             for path in protected {
                 println!(
                     "    {}",
-                    style(format!("kept, macOS protects its app: {path}")).yellow()
+                    style(format!("kept, nix could not delete: {path}")).yellow()
                 );
             }
         }
