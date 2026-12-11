@@ -20,6 +20,7 @@ secrets.decrypted.*
 
 .claude/*
 CLAUDE.md
+AGENTS.md
 
 # Personal hardware notes, not for publication yet
 /docs/
