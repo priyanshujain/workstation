@@ -140,13 +140,22 @@ pub fn sync(target: &Target, pins: Option<Pins>, named: &[String], dry_run: bool
     let Some(pins) = pins else {
         run_apply(target, false)?;
         stale_daemons::restart_unused();
+        collect_garbage();
         return Ok(());
     };
     let inputs = pins::select(target, pins, named)?;
     pins::update(target, &inputs)?;
     run_apply(target, false)?;
     stale_daemons::restart_unused();
+    collect_garbage();
     pins::commit_lock(target, &inputs)
+}
+
+fn collect_garbage() {
+    step("nix-collect-garbage");
+    if let Err(err) = run("nix-collect-garbage", &[]) {
+        println!("    {}", style(format!("skipped: {err:#}")).yellow());
+    }
 }
 
 #[cfg(target_os = "macos")]
