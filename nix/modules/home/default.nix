@@ -124,6 +124,21 @@ in
       });
     };
 
+    app = {
+      enable = lib.mkEnableOption "the Workstation menu bar app (macOS)";
+      package = lib.mkOption {
+        type = lib.types.package;
+        default = self.packages.${pkgs.stdenv.hostPlatform.system}.workstation-app;
+        defaultText = lib.literalExpression "workstation.packages.\${system}.workstation-app";
+      };
+      signingIdentity = lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+        description = "Keychain identity that signs the app on install; without one it stays ad-hoc signed.";
+        example = "Developer ID Application: Jane Doe (ABCDE12345)";
+      };
+    };
+
     trackInputs = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       default = [ ];
@@ -207,6 +222,19 @@ in
           StandardErrorPath = "${config.home.homeDirectory}/Library/Logs/wsctl-${name}.log";
         };
       }) cfg.jobs;
+    })
+
+    (lib.mkIf (pkgs.stdenv.isDarwin && cfg.app.enable) {
+      home.activation.wsctl-app = lib.hm.dag.entryAfter [ "linkGeneration" ]
+        "run ${pkgs.bash}/bin/bash ${./install-app.sh} ${cfg.app.package} ${lib.escapeShellArg (toString cfg.app.signingIdentity)}";
+
+      launchd.agents.wsctl-app = {
+        enable = true;
+        config = {
+          ProgramArguments = [ "/usr/bin/open" "-g" "${config.home.homeDirectory}/Applications/Workstation.app" ];
+          RunAtLoad = true;
+        };
+      };
     })
 
     (lib.mkIf (pkgs.stdenv.isDarwin && cfg.display.enable) {
