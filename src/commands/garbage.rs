@@ -8,7 +8,7 @@ pub fn collect() -> Result<Vec<String>> {
     let dead = lines(&output("nix-store", &["--gc", "--print-dead"])?);
     let mut stuck = Vec::new();
     loop {
-        let kept = closure(&stuck)?;
+        let kept = closure(&stuck);
         let deletable: Vec<&str> = dead
             .iter()
             .filter(|path| !kept.contains(*path))
@@ -43,12 +43,12 @@ fn lines(text: &str) -> Vec<String> {
         .collect()
 }
 
-fn closure(paths: &[String]) -> Result<HashSet<String>> {
-    if paths.is_empty() {
-        return Ok(HashSet::new());
+fn closure(paths: &[String]) -> HashSet<String> {
+    let mut kept: HashSet<String> = paths.iter().cloned().collect();
+    for path in paths {
+        if let Ok(requisites) = output("nix-store", &["--query", "--requisites", path]) {
+            kept.extend(lines(&requisites));
+        }
     }
-    let mut args = vec!["--query", "--requisites"];
-    args.extend(paths.iter().map(String::as_str));
-    Ok(lines(&output("nix-store", &args)?).into_iter().collect())
+    kept
 }
-
