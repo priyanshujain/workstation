@@ -534,7 +534,15 @@ pub fn sweep_streaming(
     let seen = Mutex::new(HashSet::new());
 
     let invoker = Invoker::under_sudo();
-    let units = plan(roots, &by_path, &closed, &mounts, &seen, invoker.as_ref());
+    let units = plan(
+        roots,
+        &by_path,
+        rules.len(),
+        &closed,
+        &mounts,
+        &seen,
+        invoker.as_ref(),
+    );
 
     // Loose files are already measured, so a root with nothing but files is
     // final before a single worker starts.
@@ -714,6 +722,7 @@ struct RootSeed {
 fn plan(
     roots: &[Root],
     by_path: &HashMap<&Path, usize>,
+    rule_count: usize,
     closed: &HashSet<&Path>,
     mounts: &HashSet<PathBuf>,
     seen: &Mutex<HashSet<(u64, u64)>>,
@@ -725,8 +734,8 @@ fn plan(
     for (index, root) in roots.iter().enumerate() {
         let mut seed = RootSeed {
             loose_bytes: 0,
-            rule_sizes: vec![0; by_path.len()],
-            rule_times: vec![Times::default(); by_path.len()],
+            rule_sizes: vec![0; rule_count],
+            rule_times: vec![Times::default(); rule_count],
             unreadable: Vec::new(),
         };
 
