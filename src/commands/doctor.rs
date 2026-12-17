@@ -991,7 +991,24 @@ mod os {
             Check::from_result("power", power(target)),
             Check::from_result("firewall", firewall(target)),
             Check::from_result("default apps", default_apps()),
+            Check::from_result("permissions", permissions()),
         ]
+    }
+
+    fn permissions() -> Result<Check> {
+        use crate::commands::permissions::{Holder, holders};
+        let stale: Vec<_> = holders()?.into_iter().filter(Holder::clearable).collect();
+        if stale.is_empty() {
+            return Ok(Check::pass("permissions", "none held by removed apps"));
+        }
+        Ok(Check::warn(
+            "permissions",
+            format!(
+                "{} removed apps still hold some, run wsctl permissions clean",
+                stale.len()
+            ),
+            stale.iter().map(Holder::describe).collect(),
+        ))
     }
 
     fn default_apps() -> Result<Check> {
