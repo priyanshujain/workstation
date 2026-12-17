@@ -45,6 +45,8 @@
 
       systemModules.default = ./nix/modules/linux;
 
+      darwinModules.default = ./nix/modules/darwin;
+
       homeModules.default = import ./nix/modules/home self;
 
       nixosModules.share-relay = import ./nix/modules/share-relay.nix self;
