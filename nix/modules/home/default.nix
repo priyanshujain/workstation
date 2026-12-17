@@ -12,6 +12,22 @@ let
     mkdir -p $out/bin
     ln -s ${app}/wsctl ${app}/wsctl-askpass $out/bin/
   '';
+  agentSource = lib.types.submodule {
+    options = {
+      file = lib.mkOption {
+        type = lib.types.str;
+        description = "JSON file relative to $HOME. `{pid}` stands for the agent's process id.";
+      };
+      id = lib.mkOption {
+        type = lib.types.str;
+        description = "JSON pointer to the session id.";
+      };
+      name = lib.mkOption {
+        type = lib.types.str;
+        description = "JSON pointer to the session name.";
+      };
+    };
+  };
   namedAgents = pkgs.callPackage ../../job-launchers.nix { } {
     directory = "${config.home.homeDirectory}/Library/Application Support/workstation/launchers";
     jobs = lib.mapAttrs (_: agent: {
@@ -49,6 +65,35 @@ in
             type = lib.types.nullOr lib.types.str;
             default = null;
             example = "CLAUDE_CODE_SESSION_ID";
+          };
+          session = lib.mkOption {
+            default = null;
+            description = "How to find the session a running agent has open, and how to resume it.";
+            type = lib.types.nullOr (lib.types.submodule {
+              options = {
+                record = lib.mkOption {
+                  type = lib.types.nullOr agentSource;
+                  default = null;
+                  description = "File the agent writes for each running process.";
+                };
+                lock = lib.mkOption {
+                  type = lib.types.nullOr lib.types.str;
+                  default = null;
+                  description = "File the agent holds open while a session runs, relative to $HOME. `{id}` stands for the session id.";
+                  example = ".codex/thread-writer-locks/{id}.lock";
+                };
+                names = lib.mkOption {
+                  type = lib.types.nullOr agentSource;
+                  default = null;
+                  description = "JSON Lines file that names sessions, for agents found by lock.";
+                };
+                resume = lib.mkOption {
+                  type = lib.types.nonEmptyListOf lib.types.str;
+                  description = "Command that resumes session `{id}`.";
+                  example = [ "claude" "--resume" "{id}" ];
+                };
+              };
+            });
           };
         };
       });
@@ -206,6 +251,17 @@ in
       });
     };
 
+    tabs = {
+      enable = lib.mkEnableOption "keeping a history of open Rex and browser tabs, with the agent session in each";
+      safari = lib.mkEnableOption "recording Safari tabs, which needs Full Disk Access for Workstation";
+      chromium = lib.mkOption {
+        type = lib.types.attrsOf lib.types.str;
+        default = { };
+        description = "Chromium browsers to record, each mapped to its user data folder inside ~/Library/Application Support or ~/.config.";
+        example = { Brave = "BraveSoftware/Brave-Browser"; };
+      };
+    };
+
     clipboard = {
       enable = lib.mkEnableOption "sharing the clipboard with another machine";
       peer = lib.mkOption {
@@ -284,6 +340,15 @@ in
         title = "Backup";
         command = [ wsctl "backup" "run" ];
         inherit (cfg.backup) interval;
+      };
+    })
+
+    (lib.mkIf cfg.tabs.enable {
+      xdg.configFile."workstation/tabs.json".text = builtins.toJSON { inherit (cfg.tabs) safari chromium; };
+      services.workstation.tasks.tabs = {
+        title = "Tabs";
+        command = [ wsctl "tabs" "record" ];
+        interval = lib.mkDefault 60;
       };
     })
 
