@@ -3,13 +3,13 @@ use std::path::Path;
 use agents::config::Config;
 use anyhow::{Result, bail};
 use console::style;
-use tabs::{Closed, Outcome, Reading, Store, TERMINAL, Tab};
+use tabs::{Reading, Resumed, Store, TERMINAL, Tab};
 
 use super::agents::shown;
 
 pub fn record() -> Result<()> {
     let failed = save(&tabs::read_all()?)?;
-    report(&tabs::resume_after_restart(&Store::open()?)?)?;
+    report(&tabs::resume_after_restart(&Store::open()?)?);
     if !failed.is_empty() {
         bail!("{}", failed.join("; "));
     }
@@ -17,27 +17,24 @@ pub fn record() -> Result<()> {
 }
 
 pub fn resume() -> Result<()> {
-    let outcomes = tabs::resume(&Store::open()?)?;
-    if outcomes.is_empty() {
+    let resumed = tabs::resume(&Store::open()?)?;
+    if resumed.is_empty() {
         println!("no agents to resume");
     }
-    report(&outcomes)
+    report(&resumed);
+    Ok(())
 }
 
-fn report(outcomes: &[(Closed, Outcome)]) -> Result<()> {
-    let config = agents::config::load()?;
-    for (lost, outcome) in outcomes {
-        let name = format!("{} {}", lost.tab.program, lost.tab.title);
-        let command = tabs::resume_command(&config, &lost.tab).unwrap_or_default();
-        match outcome {
-            Outcome::Resumed => println!("resumed {name}"),
-            Outcome::PaneGone => println!("{name}: its pane is gone, run: {command}"),
-            Outcome::PaneBusy(program) => {
-                println!("{name}: its pane runs {program}, run: {command}");
-            }
-        }
+fn report(resumed: &[Resumed]) {
+    for agent in resumed {
+        let place = if agent.in_new_tab {
+            "a new tab"
+        } else {
+            "its old tab"
+        };
+        let tab = &agent.lost.tab;
+        println!("resumed {} {} in {place}", tab.program, tab.title);
     }
-    Ok(())
 }
 
 pub fn open(urls: bool) -> Result<()> {
