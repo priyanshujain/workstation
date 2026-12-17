@@ -3,6 +3,8 @@ mod commands;
 #[cfg(target_os = "macos")]
 mod disk_usage;
 #[cfg(target_os = "macos")]
+mod single_copy;
+#[cfg(target_os = "macos")]
 mod task_rows;
 #[cfg(target_os = "macos")]
 mod tray;
@@ -37,6 +39,7 @@ fn main() {
         ])
         .setup(|app| {
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+            single_copy::keep_newest();
             tray::create(app.handle());
             Ok(())
         })
