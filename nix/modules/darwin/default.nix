@@ -18,10 +18,5 @@ in
     lib.nameValuePair "${daemon.serviceConfig.Label}.plist" { source = lib.mkForce named.plists.${name}; }
   ) config.launchd.daemons;
 
-  system.activationScripts.launchd.text = lib.mkMerge [
-    (lib.mkBefore named.install)
-    (lib.mkAfter ''
-      rm -rf "/Library/Application Support/wsctl"
-    '')
-  ];
+  system.activationScripts.launchd.text = lib.mkBefore named.install;
 }

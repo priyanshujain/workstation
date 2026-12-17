@@ -257,8 +257,6 @@ in
   config = lib.mkMerge [
     {
       home.packages = [ (if installedInApp then appCommands else cfg.package) ];
-      home.activation.adoptWsctlData = lib.hm.dag.entryBetween [ "jobLaunchers" "setupLaunchAgents" ] [ "linkGeneration" ]
-        "run ${pkgs.bash}/bin/bash ${./adopt-wsctl-data.sh}";
       xdg.configFile."workstation/tasks.json".text = builtins.toJSON { inherit (cfg) tasks; };
       services.workstation.tasks.disk = {
         title = "Disk";
@@ -301,19 +299,11 @@ in
     })
 
     (lib.mkIf (cfg.remoteDocker.host != null) {
-      services.workstation.tasks = {
-        remote-docker = {
-          title = "Remote Docker";
-          command = [ (lib.getExe packages.remote-docker) "-host" cfg.remoteDocker.host ];
-          environment.PATH = "${pkgs.mutagen}/bin:/usr/local/bin:/usr/bin:/bin";
-          keepRunning = true;
-        };
-        file-sync = {
-          title = "File Sync";
-          command = [ "${pkgs.mutagen}/bin/mutagen" "daemon" "run" ];
-          environment.PATH = "/usr/bin:/bin";
-          keepRunning = true;
-        };
+      services.workstation.tasks.remote-docker = {
+        title = "Remote Docker";
+        command = [ (lib.getExe packages.remote-docker) "-host" cfg.remoteDocker.host ];
+        environment.PATH = "${pkgs.mutagen}/bin:/usr/local/bin:/usr/bin:/bin";
+        keepRunning = true;
       };
     })
 

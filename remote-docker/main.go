@@ -84,8 +84,11 @@ func main() {
 		os.Remove(listenPath)
 		os.Exit(0)
 	}()
+	os.Setenv("MUTAGEN_DISABLE_AUTOSTART", "1")
+	go superviseFileSync()
 	go superviseTunnel()
 	go func() {
+		waitForFileSync()
 		for {
 			dropStaleMirrors()
 			time.Sleep(10 * time.Minute)
@@ -104,6 +107,24 @@ func stopTunnel() {
 	defer tunnelLock.Unlock()
 	if currentTunnel != nil && currentTunnel.Process != nil {
 		currentTunnel.Process.Kill()
+	}
+}
+
+func superviseFileSync() {
+	for {
+		exec.Command("mutagen", "daemon", "stop").Run()
+		daemon := exec.Command("mutagen", "daemon", "run")
+		daemon.Stderr = os.Stderr
+		log.Print("file sync ended: ", daemon.Run())
+		time.Sleep(time.Second)
+	}
+}
+
+func waitForFileSync() {
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(200 * time.Millisecond) {
+		if exec.Command("mutagen", "sync", "list").Run() == nil {
+			return
+		}
 	}
 }
 
@@ -531,6 +552,10 @@ func flushContainer(id string) {
 }
 
 func mirrorAll(roots map[string]string, create bool) error {
+	if len(roots) == 0 {
+		return nil
+	}
+	waitForFileSync()
 	failures := make(chan error, len(roots))
 	for local, remote := range roots {
 		go func() { failures <- mirror(local, remote, create) }()
