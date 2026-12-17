@@ -27,6 +27,8 @@ pub struct Session {
     #[serde(default)]
     pub names: Option<Source>,
     pub resume: Vec<String>,
+    #[serde(default, rename = "keepFlags")]
+    pub keep_flags: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

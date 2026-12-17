@@ -15,6 +15,7 @@ pub struct Live {
     pub name: String,
     pub pid: Option<i32>,
     pub cwd: Option<PathBuf>,
+    pub flags: String,
 }
 
 pub fn live(table: &Table, config: &Config) -> Vec<Live> {
@@ -50,6 +51,7 @@ pub fn live(table: &Table, config: &Config) -> Vec<Live> {
                 name: name.unwrap_or_default(),
                 pid: Some(pid),
                 cwd: process.cwd.clone(),
+                flags: kept_flags(session, &process.process.args),
             });
         }
         found.extend(locks.into_iter().map(|(_, id)| Live {
@@ -58,19 +60,29 @@ pub fn live(table: &Table, config: &Config) -> Vec<Live> {
             id: Some(id),
             pid: None,
             cwd: None,
+            flags: String::new(),
         }));
     }
     found
 }
 
-pub fn resume_command(config: &Config, agent: &str, id: &str) -> Option<String> {
+fn kept_flags(session: &Session, args: &str) -> String {
+    let kept: Vec<&str> = args
+        .split_whitespace()
+        .filter(|word| session.keep_flags.iter().any(|flag| flag == word))
+        .collect();
+    kept.join(" ")
+}
+
+pub fn resume_command(config: &Config, agent: &str, id: &str, flags: &str) -> Option<String> {
     let matches = |candidate: &&Agent| candidate.command == agent;
     let session: &Session = config.agents.iter().find(matches)?.session.as_ref()?;
-    let words: Vec<String> = session
+    let mut words: Vec<String> = session
         .resume
         .iter()
         .map(|word| word.replace("{id}", id))
         .collect();
+    words.extend((!flags.is_empty()).then(|| flags.to_string()));
     Some(words.join(" "))
 }
 
