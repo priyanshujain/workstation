@@ -310,10 +310,12 @@ fn toolchains(home: &Path) -> Vec<Rule> {
 fn macos_developer_and_apps(home: &Path, closed: &[PathBuf]) -> Vec<Rule> {
     let mut rules = Vec::new();
     for applications in [PathBuf::from("/Applications"), home.join("Applications")] {
-        for app in children(&applications, closed) {
-            let name = owner_of(&app);
-            let name = name.strip_suffix(".app").unwrap_or(&name).to_string();
-            rules.push(rule(Kind::Applications, name, app));
+        for entry in children(&applications, closed) {
+            if !is_app(&entry) {
+                let nested = children(&entry, closed).into_iter().filter(|p| is_app(p));
+                rules.extend(nested.map(app_rule));
+            }
+            rules.push(app_rule(entry));
         }
     }
     for developer in [
@@ -335,6 +337,16 @@ fn macos_developer_and_apps(home: &Path, closed: &[PathBuf]) -> Vec<Rule> {
         rules.push(rule(Kind::Toolchains, "pnpm".into(), pnpm));
     }
     rules
+}
+
+fn is_app(path: &Path) -> bool {
+    path.extension().is_some_and(|extension| extension == "app")
+}
+
+fn app_rule(path: PathBuf) -> Rule {
+    let name = owner_of(&path);
+    let name = name.strip_suffix(".app").unwrap_or(&name).to_string();
+    rule(Kind::Applications, name, path)
 }
 
 fn last_rule_per_path(rules: Vec<Rule>) -> Vec<Rule> {
