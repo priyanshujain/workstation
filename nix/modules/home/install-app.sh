@@ -1,18 +1,21 @@
 set -eu
 source="$1"
 identity="$2"
-dest="$HOME/Applications/Workstation.app"
-stamp="${XDG_STATE_HOME:-$HOME/.local/state}/wsctl/app-source"
+state="${XDG_STATE_HOME:-$HOME/.local/state}/workstation"
+app="$HOME/Applications/Workstation.app"
+stamp="$state/app-source"
 
-[ "$(cat "$stamp" 2>/dev/null)" = "$source" ] && [ -d "$dest" ] && exit 0
+mkdir -p "$HOME/Library/Logs/workstation"
+[ -d "$app" ] && [ "$(cat "$stamp" 2>/dev/null)" = "$source $identity" ] && exit 0
 
-/usr/bin/pkill -x workstation || true
-mkdir -p "$HOME/Applications" "$(dirname "$stamp")"
-rm -rf "$dest"
-cp -R "$source/Applications/Workstation.app" "$dest"
-chmod -R u+w "$dest"
-if [ -n "$identity" ]; then
-  /usr/bin/codesign --force --sign "$identity" "$dest"
-fi
-echo "$source" > "$stamp"
-/usr/bin/open -g "$dest"
+mkdir -p "$HOME/Applications" "$state"
+rm -rf "$app.new"
+cp -R "$source/Applications/Workstation.app" "$app.new"
+chmod -R u+w "$app.new"
+for tool in wsctl wsctl-askpass; do
+  /usr/bin/codesign --force --sign "$identity" --identifier "dev.workstation.$tool" "$app.new/Contents/MacOS/$tool"
+done
+/usr/bin/codesign --force --sign "$identity" "$app.new"
+rm -rf "$app"
+mv "$app.new" "$app"
+echo "$source $identity" > "$stamp"

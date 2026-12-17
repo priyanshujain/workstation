@@ -2,10 +2,18 @@ self:
 { config, lib, pkgs, ... }:
 
 let
-  cfg = config.services.wsctl;
-  program = job: [ (lib.getExe cfg.package) ] ++ job.command;
+  cfg = config.services.workstation;
+  inherit (pkgs.stdenv) isDarwin isLinux;
+  packages = self.packages.${pkgs.stdenv.hostPlatform.system};
+  app = "${config.home.homeDirectory}/Applications/Workstation.app/Contents/MacOS";
+  installedInApp = isDarwin && cfg.app.enable;
+  wsctl = if installedInApp then "${app}/wsctl" else lib.getExe cfg.package;
+  appCommands = pkgs.runCommand "wsctl-in-app" { } ''
+    mkdir -p $out/bin
+    ln -s ${app}/wsctl ${app}/wsctl-askpass $out/bin/
+  '';
   namedAgents = pkgs.callPackage ../../job-launchers.nix { } {
-    directory = "${config.home.homeDirectory}/Library/Application Support/wsctl/launchers";
+    directory = "${config.home.homeDirectory}/Library/Application Support/workstation/launchers";
     jobs = lib.mapAttrs (_: agent: {
       inherit (agent) config;
       command = lib.optional (agent.config.Program != null) agent.config.Program
@@ -14,17 +22,17 @@ let
   };
 in
 {
-  options.services.wsctl = {
+  options.services.workstation = {
     package = lib.mkOption {
       type = lib.types.package;
-      default = self.packages.${pkgs.stdenv.hostPlatform.system}.wsctl;
+      default = packages.wsctl;
       defaultText = lib.literalExpression "workstation.packages.\${system}.wsctl";
     };
 
     pinentry.package = lib.mkOption {
       type = lib.types.package;
-      default = if pkgs.stdenv.isDarwin then pkgs.pinentry_mac else pkgs.pinentry-qt;
-      defaultText = lib.literalExpression "if pkgs.stdenv.isDarwin then pkgs.pinentry_mac else pkgs.pinentry-qt";
+      default = if isDarwin then pkgs.pinentry_mac else pkgs.pinentry-qt;
+      defaultText = lib.literalExpression "if isDarwin then pkgs.pinentry_mac else pkgs.pinentry-qt";
       description = "pinentry that shows the password dialog when wsctl needs root without a terminal.";
     };
 
@@ -117,7 +125,7 @@ in
 
     share = lib.mkOption {
       default = null;
-      description = "Relay `wsctl share` streams tabs to; also installs the Rex actions as rex/wsctl-share.lua.";
+      description = "Relay `wsctl share` streams tabs to; also installs the Rex actions as rex/workstation-share.lua.";
       type = lib.types.nullOr (lib.types.submodule {
         options = {
           relayUrl = lib.mkOption {
@@ -133,16 +141,20 @@ in
     };
 
     app = {
-      enable = lib.mkEnableOption "the Workstation menu bar app (macOS)";
+      enable = lib.mkOption {
+        type = lib.types.bool;
+        default = isDarwin;
+        description = "Install the Workstation menu bar app, which runs the background tasks (macOS).";
+      };
       package = lib.mkOption {
         type = lib.types.package;
-        default = self.packages.${pkgs.stdenv.hostPlatform.system}.workstation-app;
+        default = packages.workstation-app;
         defaultText = lib.literalExpression "workstation.packages.\${system}.workstation-app";
       };
       signingIdentity = lib.mkOption {
-        type = lib.types.nullOr lib.types.str;
-        default = null;
-        description = "Keychain identity that signs the app on install; without one it stays ad-hoc signed.";
+        type = lib.types.str;
+        default = "-";
+        description = "Keychain identity that signs the app on install. The default signs ad hoc, and macOS asks for permissions again after every update.";
         example = "Developer ID Application: Jane Doe (ABCDE12345)";
       };
     };
@@ -154,143 +166,239 @@ in
       example = [ "workstation" ];
     };
 
-    jobs = lib.mkOption {
-      default = { };
-      description = "wsctl subcommands run on a timer as the user; each run exits when done.";
-      type = lib.types.attrsOf (lib.types.submodule {
+    backup = lib.mkOption {
+      default = null;
+      description = "Folders `wsctl backup` keeps a versioned copy of, and restores on a new machine.";
+      type = lib.types.nullOr (lib.types.submodule {
         options = {
-          command = lib.mkOption {
-            type = lib.types.listOf lib.types.str;
-            example = [ "disk" "refresh" ];
+          destination = lib.mkOption {
+            type = lib.types.str;
+            description = "Where the copies live, as an rclone path.";
+            example = "storage:my-backups";
           };
           interval = lib.mkOption {
             type = lib.types.ints.positive;
-            description = "Seconds between runs.";
+            default = 24 * 60 * 60;
+            description = "Seconds between backups.";
+          };
+          sets = lib.mkOption {
+            type = lib.types.attrsOf (lib.types.submodule {
+              options = {
+                path = lib.mkOption {
+                  type = lib.types.str;
+                  description = "Absolute folder. A `*` stands for a version number, and the newest one is used.";
+                };
+                filters = lib.mkOption {
+                  type = lib.types.listOf lib.types.str;
+                  default = [ ];
+                  description = "rclone filter rules choosing the files.";
+                  example = [ "+ *.ttf" "- *" ];
+                };
+                receiveOnly = lib.mkOption {
+                  type = lib.types.bool;
+                  default = false;
+                  description = "Follow the copy another machine backs up, without writing to it.";
+                };
+              };
+            });
           };
         };
       });
+    };
+
+    clipboard = {
+      enable = lib.mkEnableOption "sharing the clipboard with another machine";
+      peer = lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+        description = "ssh host to connect to. The other machine only enables clipboard sharing.";
+      };
+    };
+
+    remoteDocker.host = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      description = "ssh host whose Docker engine answers on this Mac as if it were local.";
+    };
+
+    tasks = lib.mkOption {
+      default = { };
+      description = "Work Workstation does in the background. Each task runs as its own process.";
+      type = lib.types.attrsOf (lib.types.submodule ({ name, ... }: {
+        options = {
+          title = lib.mkOption {
+            type = lib.types.str;
+            default = name;
+            description = "Name shown in the menu.";
+          };
+          command = lib.mkOption {
+            type = lib.types.nonEmptyListOf lib.types.str;
+          };
+          environment = lib.mkOption {
+            type = lib.types.attrsOf lib.types.str;
+            default = { };
+          };
+          interval = lib.mkOption {
+            type = lib.types.nullOr lib.types.ints.positive;
+            default = null;
+            description = "Seconds between runs.";
+          };
+          watch = lib.mkOption {
+            type = lib.types.listOf lib.types.str;
+            default = [ ];
+            description = "Files that start a run when they change.";
+          };
+          keepRunning = lib.mkEnableOption "restarting the command whenever it ends";
+        };
+      }));
     };
   };
 
   config = lib.mkMerge [
     {
-      home.packages = [ cfg.package ];
-      home.sessionVariables.WSCTL_PINENTRY = lib.getExe cfg.pinentry.package;
+      home.packages = [ (if installedInApp then appCommands else cfg.package) ];
+      home.activation.adoptWsctlData = lib.hm.dag.entryBetween [ "jobLaunchers" "setupLaunchAgents" ] [ "linkGeneration" ]
+        "run ${pkgs.bash}/bin/bash ${./adopt-wsctl-data.sh}";
+      xdg.configFile."workstation/tasks.json".text = builtins.toJSON { inherit (cfg) tasks; };
+      services.workstation.tasks.disk = {
+        title = "Disk";
+        command = [ wsctl "disk" "refresh" ];
+        interval = lib.mkDefault (6 * 60 * 60);
+      };
+      home.sessionVariables.WORKSTATION_PINENTRY = lib.getExe cfg.pinentry.package;
     }
 
     (lib.mkIf (cfg.agents != [ ]) {
-      xdg.configFile."wsctl/agents.json".text = builtins.toJSON { inherit (cfg) agents; };
+      xdg.configFile."workstation/agents.json".text = builtins.toJSON { inherit (cfg) agents; };
+      services.workstation.tasks.cleanup = {
+        title = "Cleanup";
+        command = [ wsctl "agents" "leftovers" ];
+        interval = lib.mkDefault (24 * 60 * 60);
+      };
+    })
+
+    (lib.mkIf (cfg.backup != null) {
+      xdg.configFile."workstation/backup.json".text = builtins.toJSON {
+        inherit (cfg.backup) destination sets;
+        rclone = lib.getExe pkgs.rclone;
+      };
+      services.workstation.tasks.backup = {
+        title = "Backup";
+        command = [ wsctl "backup" "run" ];
+        inherit (cfg.backup) interval;
+      };
+    })
+
+    (lib.mkIf cfg.clipboard.enable { home.packages = [ packages.clipboard ]; })
+
+    (lib.mkIf (cfg.clipboard.enable && cfg.clipboard.peer != null) {
+      services.workstation.tasks.clipboard = {
+        title = "Clipboard";
+        command = [ (lib.getExe packages.clipboard) "connect" cfg.clipboard.peer ];
+        environment.PATH = "/usr/bin:/bin";
+        keepRunning = true;
+      };
+    })
+
+    (lib.mkIf (cfg.remoteDocker.host != null) {
+      services.workstation.tasks = {
+        remote-docker = {
+          title = "Remote Docker";
+          command = [ (lib.getExe packages.remote-docker) "-host" cfg.remoteDocker.host ];
+          environment.PATH = "${pkgs.mutagen}/bin:/usr/local/bin:/usr/bin:/bin";
+          keepRunning = true;
+        };
+        file-sync = {
+          title = "File Sync";
+          command = [ "${pkgs.mutagen}/bin/mutagen" "daemon" "run" ];
+          environment.PATH = "/usr/bin:/bin";
+          keepRunning = true;
+        };
+      };
     })
 
     (lib.mkIf (cfg.merges != { }) {
-      xdg.configFile."wsctl/merges.json".text = builtins.toJSON (lib.mapAttrs (_: merge: {
+      xdg.configFile."workstation/merges.json".text = builtins.toJSON (lib.mapAttrs (_: merge: {
         script = "${merge.script}";
         inherit (merge) files;
       }) cfg.merges);
-      home.activation = lib.mapAttrs' (name: merge: lib.nameValuePair "wsctl-merge-${name}"
+      home.activation = lib.mapAttrs' (name: merge: lib.nameValuePair "workstation-merge-${name}"
         (lib.hm.dag.entryAfter [ "linkGeneration" ] "run ${merge.script}")) cfg.merges;
     })
 
     (lib.mkIf (cfg.checks != { }) {
-      xdg.configFile."wsctl/checks.json".text = builtins.toJSON (lib.mapAttrs (_: check: check.command) cfg.checks);
+      xdg.configFile."workstation/checks.json".text = builtins.toJSON (lib.mapAttrs (_: check: check.command) cfg.checks);
     })
 
-    (lib.mkIf (pkgs.stdenv.isDarwin && cfg.xcode.version != null) {
-      xdg.configFile."wsctl/xcode.json".text = builtins.toJSON {
+    (lib.mkIf (isDarwin && cfg.xcode.version != null) {
+      xdg.configFile."workstation/xcode.json".text = builtins.toJSON {
         inherit (cfg.xcode) version appleId;
         xcodes = lib.getExe' pkgs.xcodes "xcodes";
       };
-      services.wsctl.checks.xcode.command =
+      services.workstation.checks.xcode.command =
         "${lib.getExe' pkgs.xcodes "xcodes"} installed | grep -F '(Selected)' | grep -q '^${cfg.xcode.version} '";
     })
 
     (lib.mkIf (cfg.share != null) {
-      xdg.configFile."wsctl/share.json".text = builtins.toJSON {
+      xdg.configFile."workstation/share.json".text = builtins.toJSON {
         relay_url = cfg.share.relayUrl;
         secret_file = cfg.share.secretFile;
       };
-      xdg.configFile."rex/wsctl-share.lua".source = ./wsctl-share.lua;
+      xdg.configFile."rex/workstation-share.lua".source = ./workstation-share.lua;
     })
 
-    (lib.mkIf (pkgs.stdenv.isDarwin && (cfg.defaultApps.types != { } || cfg.defaultApps.replace != { })) {
-      xdg.configFile."wsctl/default-apps.json".text = builtins.toJSON cfg.defaultApps;
+    (lib.mkIf (isDarwin && (cfg.defaultApps.types != { } || cfg.defaultApps.replace != { })) {
+      xdg.configFile."workstation/default-apps.json".text = builtins.toJSON cfg.defaultApps;
     })
 
-    (lib.mkIf pkgs.stdenv.isDarwin {
+    (lib.mkIf isDarwin {
       home.extraBuilderCommands = lib.mkAfter ''
         ln -sfn ${pkgs.linkFarmFromDrvs "named-agents" (lib.attrValues namedAgents.plists)} $out/LaunchAgents
       '';
       home.activation.jobLaunchers = lib.hm.dag.entryBetween [ "setupLaunchAgents" ] [ "writeBoundary" ]
         "run ${pkgs.writeShellScript "install-job-launchers" "set -eu\n${namedAgents.install}"}";
-
-      launchd.agents = lib.mapAttrs' (name: job: lib.nameValuePair "wsctl-${name}" {
-        enable = true;
-        config = {
-          ProgramArguments = program job;
-          EnvironmentVariables.WSCTL_UNATTENDED = "1";
-          StartInterval = job.interval;
-          RunAtLoad = false;
-          ProcessType = "Background";
-          LowPriorityIO = true;
-          StandardOutPath = "${config.home.homeDirectory}/Library/Logs/wsctl-${name}.log";
-          StandardErrorPath = "${config.home.homeDirectory}/Library/Logs/wsctl-${name}.log";
-        };
-      }) cfg.jobs;
     })
 
-    (lib.mkIf (pkgs.stdenv.isDarwin && cfg.app.enable) {
-      home.activation.wsctl-app = lib.hm.dag.entryAfter [ "linkGeneration" ]
-        "run ${pkgs.bash}/bin/bash ${./install-app.sh} ${cfg.app.package} ${lib.escapeShellArg (toString cfg.app.signingIdentity)}";
+    (lib.mkIf (isDarwin && cfg.app.enable) {
+      home.activation.workstationApp = lib.hm.dag.entryBetween [ "setupLaunchAgents" ] [ "linkGeneration" ]
+        "run ${pkgs.bash}/bin/bash ${./install-app.sh} ${cfg.app.package} ${lib.escapeShellArg cfg.app.signingIdentity}";
 
       launchd.agents.Workstation = {
         enable = true;
         config = {
-          ProgramArguments = [ "/usr/bin/open" "-g" "${config.home.homeDirectory}/Applications/Workstation.app" ];
+          ProgramArguments = [ "${app}/workstation" ];
+          EnvironmentVariables.WORKSTATION_BUILD = "${cfg.app.package}";
           RunAtLoad = true;
+          KeepAlive.SuccessfulExit = false;
+          ProcessType = "Interactive";
+          LimitLoadToSessionType = "Aqua";
+          StandardErrorPath = "${config.home.homeDirectory}/Library/Logs/workstation/app.log";
         };
       };
     })
 
-    (lib.mkIf (pkgs.stdenv.isDarwin && cfg.display.enable) {
-      xdg.configFile."wsctl/display.json".text = builtins.toJSON (
+    (lib.mkIf (isDarwin && cfg.display.enable) {
+      xdg.configFile."workstation/display.json".text = builtins.toJSON (
         lib.optionalAttrs (cfg.display.preferredMain != null) { preferred_main = cfg.display.preferredMain; }
       );
 
-      launchd.agents.wsctl-display = {
-        enable = true;
-        config = {
-          ProgramArguments = [ (lib.getExe cfg.package) "-v" "display" "apply" ];
-          EnvironmentVariables.WSCTL_UNATTENDED = "1";
-          RunAtLoad = true;
-          WatchPaths = [ "/Library/Preferences/com.apple.windowserver.displays.plist" ];
-          StartInterval = 5;
-          ProcessType = "Background";
-          StandardOutPath = "${config.home.homeDirectory}/Library/Logs/wsctl-display.log";
-          StandardErrorPath = "${config.home.homeDirectory}/Library/Logs/wsctl-display.log";
-        };
+      services.workstation.tasks.displays = {
+        title = "Displays";
+        command = [ wsctl "-v" "display" "apply" ];
+        watch = [ "/Library/Preferences/com.apple.windowserver.displays.plist" ];
+        interval = 60;
       };
     })
 
-    (lib.mkIf pkgs.stdenv.isLinux {
-      systemd.user.services = lib.mapAttrs' (name: job: lib.nameValuePair "wsctl-${name}" {
-        Unit.Description = "wsctl ${lib.concatStringsSep " " job.command}";
+    (lib.mkIf isLinux {
+      systemd.user.services.workstation = {
+        Unit.Description = "Workstation background tasks";
         Service = {
-          Type = "oneshot";
-          ExecStart = lib.escapeShellArgs (program job);
-          Environment = "WSCTL_UNATTENDED=1";
-          Nice = 19;
-          IOSchedulingClass = "idle";
+          ExecStart = "${wsctl} worker";
+          Restart = "on-failure";
         };
-      }) cfg.jobs;
-
-      systemd.user.timers = lib.mapAttrs' (name: job: lib.nameValuePair "wsctl-${name}" {
-        Unit.Description = "Run wsctl ${name} every ${toString job.interval}s";
-        Timer = {
-          OnBootSec = "${toString job.interval}s";
-          OnUnitActiveSec = "${toString job.interval}s";
-        };
-        Install.WantedBy = [ "timers.target" ];
-      }) cfg.jobs;
+        Install.WantedBy = [ "default.target" ];
+      };
     })
   ];
 }
