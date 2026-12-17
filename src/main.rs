@@ -167,6 +167,7 @@ fn main() -> anyhow::Result<()> {
         Commands::Tabs { sub, urls } => match sub {
             None => commands::tabs::open(urls)?,
             Some(TabsCommand::Closed { days, urls }) => commands::tabs::closed(days, urls)?,
+            Some(TabsCommand::Resume) => commands::tabs::resume()?,
             Some(TabsCommand::Record) => commands::tabs::record()?,
         },
         Commands::Worker => commands::tasks::work()?,

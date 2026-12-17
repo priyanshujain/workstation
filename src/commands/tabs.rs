@@ -1,17 +1,41 @@
 use std::path::Path;
 
 use agents::config::Config;
-use agents::sessions;
 use anyhow::{Result, bail};
 use console::style;
-use tabs::{Reading, Store, TERMINAL, Tab};
+use tabs::{Closed, Outcome, Reading, Store, TERMINAL, Tab};
 
 use super::agents::shown;
 
 pub fn record() -> Result<()> {
     let failed = save(&tabs::read_all()?)?;
+    report(&tabs::resume_after_restart(&Store::open()?)?)?;
     if !failed.is_empty() {
         bail!("{}", failed.join("; "));
+    }
+    Ok(())
+}
+
+pub fn resume() -> Result<()> {
+    let outcomes = tabs::resume(&Store::open()?)?;
+    if outcomes.is_empty() {
+        println!("no agents to resume");
+    }
+    report(&outcomes)
+}
+
+fn report(outcomes: &[(Closed, Outcome)]) -> Result<()> {
+    let config = agents::config::load()?;
+    for (lost, outcome) in outcomes {
+        let name = format!("{} {}", lost.tab.program, lost.tab.title);
+        let command = tabs::resume_command(&config, &lost.tab).unwrap_or_default();
+        match outcome {
+            Outcome::Resumed => println!("resumed {name}"),
+            Outcome::PaneGone => println!("{name}: its pane is gone, run: {command}"),
+            Outcome::PaneBusy(program) => {
+                println!("{name}: its pane runs {program}, run: {command}");
+            }
+        }
     }
     Ok(())
 }
@@ -85,21 +109,8 @@ fn print(config: &Config, app: &str, tabs: &[&Tab], urls: bool) {
 fn print_terminal(config: &Config, tab: &Tab) {
     let place = style(&tab.place).dim();
     println!("  {:<8} {}  {place}", tab.program, tab.title);
-    let resume = tab
-        .session
-        .as_ref()
-        .and_then(|id| sessions::resume_command(config, &tab.program, id));
-    match resume {
-        Some(resume) if tab.cwd.is_empty() => println!("           {resume}"),
-        Some(resume) => println!("           cd {} && {resume}", quoted(&tab.cwd)),
+    match tabs::resume_command(config, tab) {
+        Some(resume) => println!("           {resume}"),
         None => println!("           {}", shown(Some(Path::new(&tab.cwd)))),
     }
-}
-
-fn quoted(path: &str) -> String {
-    let plain = |c: char| c.is_ascii_alphanumeric() || "/._-+@".contains(c);
-    if path.chars().all(plain) {
-        return path.to_string();
-    }
-    format!("'{}'", path.replace('\'', r"'\''"))
 }

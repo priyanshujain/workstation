@@ -65,6 +65,9 @@ pub enum TabsCommand {
         urls: bool,
     },
 
+    /// Resume the agents a restart cut off, each in the Rex pane it ran in
+    Resume,
+
     /// Save what is open now (what the background task runs)
     #[command(hide = true)]
     Record,
