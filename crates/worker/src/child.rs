@@ -100,10 +100,39 @@ pub fn alive(status: &Status) -> bool {
     let (Some(pid), Some(program)) = (status.pid, status.program.as_deref()) else {
         return false;
     };
-    Command::new("ps")
-        .args(["-ww", "-o", "command=", "-p", &pid.to_string()])
-        .output()
-        .is_ok_and(|output| String::from_utf8_lossy(&output.stdout).contains(program))
+    command_line(pid).is_some_and(|command| command.contains(program))
+}
+
+#[cfg(target_os = "macos")]
+fn command_line(pid: u32) -> Option<String> {
+    let mut query = [
+        libc::CTL_KERN,
+        libc::KERN_PROCARGS2,
+        i32::try_from(pid).ok()?,
+    ];
+    let mut read = |buffer: *mut libc::c_void, size: &mut usize| {
+        // SAFETY: the kernel writes at most `size` bytes to the buffer.
+        unsafe { libc::sysctl(query.as_mut_ptr(), 3, buffer, size, std::ptr::null_mut(), 0) == 0 }
+    };
+    let mut size = 0;
+    read(std::ptr::null_mut(), &mut size).then_some(())?;
+    let mut raw = vec![0; size];
+    read(raw.as_mut_ptr().cast(), &mut size).then_some(())?;
+    raw.truncate(size);
+
+    let (count, strings) = raw.split_first_chunk()?;
+    let count = usize::try_from(i32::from_ne_bytes(*count)).ok()?;
+    let path_end = strings.iter().position(|byte| *byte == 0)?;
+    let arguments = &strings[path_end..];
+    let arguments = &arguments[arguments.iter().position(|byte| *byte != 0)?..];
+    let arguments: Vec<_> = arguments.split(|byte| *byte == 0).take(count).collect();
+    Some(String::from_utf8_lossy(&arguments.join(&b' ')).into_owned())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn command_line(pid: u32) -> Option<String> {
+    let raw = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+    Some(String::from_utf8_lossy(&raw).replace('\0', " "))
 }
 
 fn signal_group(group: u32, signal: i32) {
