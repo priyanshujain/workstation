@@ -14,6 +14,26 @@ pub struct Agent {
     pub command: String,
     #[serde(default)]
     pub marker: Option<String>,
+    #[serde(default)]
+    pub session: Option<Session>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Session {
+    #[serde(default)]
+    pub record: Option<Source>,
+    #[serde(default)]
+    pub lock: Option<String>,
+    #[serde(default)]
+    pub names: Option<Source>,
+    pub resume: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Source {
+    pub file: String,
+    pub id: String,
+    pub name: String,
 }
 
 pub fn path() -> PathBuf {
