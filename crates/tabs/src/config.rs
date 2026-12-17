@@ -9,9 +9,15 @@ pub struct Config {
     #[serde(default)]
     pub safari: bool,
     #[serde(default)]
-    pub resume: bool,
+    pub rex: Rex,
     #[serde(default)]
     pub chromium: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct Rex {
+    #[serde(default)]
+    pub resume: bool,
 }
 
 pub fn load() -> Result<Config> {

@@ -13,7 +13,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use agents::process::Table;
 use anyhow::Result;
 
-pub use resume::{Resumed, resume, resume_after_restart};
+pub use resume::{Resumed, resume_rex, resume_rex_after_restart};
 pub use store::{Closed, Store};
 
 pub const TERMINAL: &str = "Rex";

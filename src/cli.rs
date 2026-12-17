@@ -52,6 +52,12 @@ pub enum PermissionsCommand {
     },
 }
 
+#[derive(Clone, Copy, ValueEnum)]
+pub enum ResumableApp {
+    /// Agents, each in its old tab or a new one
+    Rex,
+}
+
 #[derive(Subcommand)]
 pub enum TabsCommand {
     /// Tabs that were open before, such as before a restart, with how to resume each agent
@@ -65,8 +71,11 @@ pub enum TabsCommand {
         urls: bool,
     },
 
-    /// Resume the agents a restart cut off, each in the Rex pane it ran in
-    Resume,
+    /// Bring back what a restart of one app cut off
+    Resume {
+        #[arg(value_enum)]
+        app: ResumableApp,
+    },
 
     /// Save what is open now (what the background task runs)
     #[command(hide = true)]

@@ -18,7 +18,7 @@ pub struct Resumed {
     pub in_new_tab: bool,
 }
 
-pub fn resume(store: &Store) -> Result<Vec<Resumed>> {
+pub fn resume_rex(store: &Store) -> Result<Vec<Resumed>> {
     let Some(server) = share_engine::server()? else {
         return Ok(Vec::new());
     };
@@ -112,8 +112,8 @@ fn first_block(window: &Value) -> Result<String> {
     Ok(block.context("Rex returned no pane")?.to_string())
 }
 
-pub fn resume_after_restart(store: &Store) -> Result<Vec<Resumed>> {
-    if !config::load()?.resume {
+pub fn resume_rex_after_restart(store: &Store) -> Result<Vec<Resumed>> {
+    if !config::load()?.rex.resume {
         return Ok(Vec::new());
     }
     let Some(server) = share_engine::server()? else {
@@ -124,7 +124,7 @@ pub fn resume_after_restart(store: &Store) -> Result<Vec<Resumed>> {
     {
         return Ok(Vec::new());
     }
-    resume(store)
+    resume_rex(store)
 }
 
 fn age(table: &Table, server: &Server) -> u64 {

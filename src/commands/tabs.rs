@@ -6,18 +6,21 @@ use console::style;
 use tabs::{Reading, Resumed, Store, TERMINAL, Tab};
 
 use super::agents::shown;
+use crate::cli::ResumableApp;
 
 pub fn record() -> Result<()> {
     let failed = save(&tabs::read_all()?)?;
-    report(&tabs::resume_after_restart(&Store::open()?)?);
+    report(&tabs::resume_rex_after_restart(&Store::open()?)?);
     if !failed.is_empty() {
         bail!("{}", failed.join("; "));
     }
     Ok(())
 }
 
-pub fn resume() -> Result<()> {
-    let resumed = tabs::resume(&Store::open()?)?;
+pub fn resume(app: ResumableApp) -> Result<()> {
+    let resumed = match app {
+        ResumableApp::Rex => tabs::resume_rex(&Store::open()?)?,
+    };
     if resumed.is_empty() {
         println!("no agents to resume");
     }
