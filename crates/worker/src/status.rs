@@ -78,7 +78,9 @@ fn phase(status: &Status) -> Phase {
             at,
             message: status.message.clone().unwrap_or_default(),
         },
-        (None, _) => Phase::Waiting,
+        (None, _) => status
+            .started
+            .map_or(Phase::Waiting, |since| Phase::Running { since }),
     }
 }
 
