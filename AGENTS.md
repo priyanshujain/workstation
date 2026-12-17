@@ -8,6 +8,7 @@
 - A message with a question in it gets an answer only. Never act on it until I confirm.
 - Ask before any delete, archive or removal, every time. A blanket "yes" or "stop asking" never covers deletions.
 - Agent rules go in `AGENTS.md`, never `CLAUDE.md`.
+- Get a Fable agent to review all development work before you call it done. During long work, get one every 2 hours too.
 - All work is reproducible and program-driven: the result comes from committed code, Nix configuration or CI that can
   run again on a fresh machine. This includes credentials, CI secrets, signing, permissions and cleanup.
 - Never do a one-time manual step or leave hand-made state, unless I explicitly ask for a one-time step.
