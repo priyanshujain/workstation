@@ -3,6 +3,7 @@ pub mod agents;
 pub mod app;
 pub mod apply;
 pub mod audit;
+pub mod backup;
 #[cfg(target_os = "macos")]
 pub mod default_apps;
 pub mod disk;
@@ -20,6 +21,7 @@ pub mod self_cmd;
 pub mod share;
 pub mod stale_daemons;
 pub mod table;
+pub mod tasks;
 pub mod upgrade;
 pub mod why;
 #[cfg(target_os = "macos")]

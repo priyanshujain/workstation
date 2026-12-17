@@ -7,7 +7,10 @@ use tracing_subscriber::EnvFilter;
 
 use std::io::IsTerminal;
 
-use cli::{AgentsCommand, Cli, Commands, DiskCommand, SelfCommand, ShareCommand, ShareMode};
+use cli::{
+    AgentsCommand, BackupCommand, Cli, Commands, DiskCommand, SelfCommand, ShareCommand, ShareMode,
+    TasksCommand,
+};
 #[cfg(target_os = "macos")]
 use cli::{AppCommand, DisplayCommand, PackagesCommand};
 
@@ -28,11 +31,23 @@ fn use_askpass_without_terminal() {
     }
 }
 
+fn use_packaged_tools() {
+    let Some(tools) = option_env!("WORKSTATION_TOOLS") else {
+        return;
+    };
+    let mut path = std::env::var_os("PATH").unwrap_or_default();
+    path.push(":");
+    path.push(tools);
+    // SAFETY: runs first in main, before any thread exists.
+    unsafe { std::env::set_var("PATH", path) };
+}
+
 fn main() -> anyhow::Result<()> {
     // Rust ignores SIGPIPE, so println! panics once a reader goes away and
     // `wsctl disk browse | head` ends in a backtrace instead of quietly.
     unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL) };
     use_askpass_without_terminal();
+    use_packaged_tools();
 
     let cli = Cli::parse();
 
@@ -138,6 +153,18 @@ fn main() -> anyhow::Result<()> {
                 }
             }
         }
+        Commands::Backup { sub } => match sub {
+            None => commands::backup::list()?,
+            Some(BackupCommand::Run) => commands::backup::run()?,
+            Some(BackupCommand::Restore { name, version, yes }) => {
+                commands::backup::restore(&name, version.as_deref(), yes)?
+            }
+        },
+        Commands::Tasks { sub } => match sub {
+            None => commands::tasks::list()?,
+            Some(TasksCommand::Run { name }) => commands::tasks::run(&name)?,
+        },
+        Commands::Worker => commands::tasks::work()?,
         Commands::Agents { sub } => match sub {
             None => commands::agents::list()?,
             Some(AgentsCommand::Leftovers) => commands::agents::leftovers()?,

@@ -18,6 +18,28 @@ pub struct Cli {
 }
 
 #[derive(Subcommand)]
+pub enum BackupCommand {
+    /// Back up now
+    Run,
+    /// Replace the local copy of one backup with the stored one
+    Restore {
+        name: String,
+        /// Take only the files this version replaced, instead of the latest copy
+        #[arg(long)]
+        version: Option<String>,
+        /// Don't ask for confirmation
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum TasksCommand {
+    /// Run one task now
+    Run { name: String },
+}
+
+#[derive(Subcommand)]
 pub enum Commands {
     /// Switch to the locked configuration: platform, distro packages, home-manager
     Apply {
@@ -93,6 +115,22 @@ pub enum Commands {
         #[arg(long = "refresh", value_name = "KIND")]
         refresh: Vec<String>,
     },
+
+    /// Back up declared folders, list what is stored or restore it
+    Backup {
+        #[command(subcommand)]
+        sub: Option<BackupCommand>,
+    },
+
+    /// Background tasks Workstation runs, and how each last went
+    Tasks {
+        #[command(subcommand)]
+        sub: Option<TasksCommand>,
+    },
+
+    /// Run the background tasks in the foreground, where there is no menu bar app
+    #[command(hide = true)]
+    Worker,
 
     /// Running coding agents, the processes they orphaned and the clones they left
     Agents {
