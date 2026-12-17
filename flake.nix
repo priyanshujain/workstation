@@ -32,8 +32,10 @@
         {
           inherit wsctl;
           default = wsctl;
+          clipboard = pkgs.callPackage ./nix/clipboard.nix { };
+          remote-docker = pkgs.callPackage ./nix/remote-docker.nix { };
         } // nixpkgs.lib.optionalAttrs pkgs.stdenv.isDarwin {
-          workstation-app = pkgs.callPackage ./nix/app.nix { src = self; };
+          workstation-app = pkgs.callPackage ./nix/app.nix { src = self; inherit wsctl; };
         } // nixpkgs.lib.optionalAttrs pkgs.stdenv.isLinux {
           share-relay-image = pkgs.dockerTools.buildLayeredImage {
             name = "share-relay";
