@@ -4,5 +4,7 @@
 <dict>
   <key>LSUIElement</key>
   <true/>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>Workstation connects to your other machines for clipboard sharing and remote Docker.</string>
 </dict>
 </plist>
