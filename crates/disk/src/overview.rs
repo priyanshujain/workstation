@@ -109,7 +109,7 @@ pub fn volumes_detail(shown: u64) -> String {
 }
 
 #[cfg(target_os = "macos")]
-fn read_other_volumes() -> Vec<Volume> {
+pub fn read_other_volumes() -> Vec<Volume> {
     let Some(container) = diskutil_plist(df_path())
         .and_then(|p| plist::Value::from_reader_xml(p.as_bytes()).ok())
         .and_then(|v| {
@@ -141,7 +141,7 @@ fn nix_device() -> Option<String> {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn read_other_volumes() -> Vec<Volume> {
+pub fn read_other_volumes() -> Vec<Volume> {
     Vec::new()
 }
 

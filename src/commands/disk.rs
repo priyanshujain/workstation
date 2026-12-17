@@ -18,17 +18,12 @@ pub fn summary(no_cache: bool, refresh: &[String]) -> Result<()> {
         no_cache,
         refresh,
     );
-    let audit = report.to_audit();
-    let home = dirs::home_dir();
-    let mut lines = summary::lines(&audit, overview.as_ref(), home.as_deref());
-    summary::split_volumes(&mut lines, &other_volumes());
-    summary::split_nix_garbage(&mut lines, report.nix_garbage);
-    if let Some(at) = report.root_only_at
-        && at != report.generated_at
-    {
-        let carried = report.root_only.iter().map(|(_, size)| size).sum();
-        summary::split_root_only(&mut lines, carried, &age_of(at));
-    }
+    let lines = summary::of_report(
+        &report,
+        overview.as_ref(),
+        &other_volumes(),
+        dirs::home_dir().as_deref(),
+    );
 
     print!("{}", summary::render(&lines, overview.as_ref()));
     if let Some(line) = super::agents::disk_line() {
@@ -47,7 +42,7 @@ pub fn summary(no_cache: bool, refresh: &[String]) -> Result<()> {
     let refreshed: Vec<String> = report
         .kind_measured
         .iter()
-        .map(|(kind, at)| format!("{kind} {}", age_of(*at)))
+        .map(|(kind, at)| format!("{kind} {}", report::age_of(*at)))
         .collect();
     if !refreshed.is_empty() {
         println!(
@@ -102,14 +97,6 @@ pub fn list(kind: Option<&str>, no_cache: bool, refresh: &[String]) -> Result<()
         );
     }
     Ok(())
-}
-
-fn age_of(unix_seconds: u64) -> String {
-    let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(unix_seconds);
-    let age = std::time::SystemTime::now()
-        .duration_since(at)
-        .unwrap_or_default();
-    report::humanize_age(age)
 }
 
 fn known_kinds<'a>(names: impl IntoIterator<Item = &'a str>) -> Result<()> {

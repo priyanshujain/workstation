@@ -661,6 +661,11 @@ pub fn humanize_age(age: Duration) -> String {
     format!("{}d ago", hours / 24)
 }
 
+pub fn age_of(unix_seconds: u64) -> String {
+    let at = UNIX_EPOCH + Duration::from_secs(unix_seconds);
+    humanize_age(SystemTime::now().duration_since(at).unwrap_or_default())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

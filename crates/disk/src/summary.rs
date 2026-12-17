@@ -4,6 +4,7 @@ use std::path::Path;
 use crate::audit::Audit;
 use crate::conventions::{Kind, Recovery};
 use crate::overview::{DiskOverview, Volume};
+use crate::report::{self, Report};
 use crate::util::format_size;
 
 const OWNERS_SHOWN: usize = 5;
@@ -19,6 +20,24 @@ pub struct Line {
 
 fn recovery_of(name: &str) -> Recovery {
     Kind::from_label(name).map_or(Recovery::Unknown, Kind::recovery)
+}
+
+pub fn of_report(
+    report: &Report,
+    overview: Option<&DiskOverview>,
+    volumes: &[Volume],
+    home: Option<&Path>,
+) -> Vec<Line> {
+    let mut lines = lines(&report.to_audit(), overview, home);
+    split_volumes(&mut lines, volumes);
+    split_nix_garbage(&mut lines, report.nix_garbage);
+    if let Some(at) = report.root_only_at
+        && at != report.generated_at
+    {
+        let carried = report.root_only.iter().map(|(_, size)| size).sum();
+        split_root_only(&mut lines, carried, &report::age_of(at));
+    }
+    lines
 }
 
 pub fn lines(audit: &Audit, overview: Option<&DiskOverview>, home: Option<&Path>) -> Vec<Line> {
