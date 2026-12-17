@@ -8,6 +8,7 @@ description = "Running coding agents, their orphaned processes and the clones th
 
 [dependencies]
 disk.workspace = true
+wsctl-core.workspace = true
 anyhow.workspace = true
 dirs.workspace = true
 serde.workspace = true
