@@ -102,6 +102,15 @@ pub fn remove(
         );
     }
 
+    if app.is_nix_managed() {
+        println!();
+        println!(
+            "{} Nix installed this. Remove it from the configuration too, or the next {} puts it back.",
+            style("i").blue(),
+            style("wsctl apply").bold()
+        );
+    }
+
     let privileged = removal::requires_root(&selected);
     if privileged {
         let count = selected.iter().filter(|l| l.needs_root).count();
