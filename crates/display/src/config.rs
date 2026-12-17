@@ -13,9 +13,7 @@ pub struct Prefs {
 }
 
 pub fn config_path() -> PathBuf {
-    dirs::home_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join(".config/wsctl/display.json")
+    wsctl_core::paths::config("display.json")
 }
 
 pub fn load() -> Result<Prefs> {
@@ -59,11 +57,5 @@ mod tests {
         let path = dir.path().join("display.json");
         std::fs::write(&path, "{ not json").unwrap();
         assert!(load_from(&path).is_err());
-    }
-
-    #[test]
-    fn config_path_is_under_home() {
-        let path = config_path();
-        assert!(path.ends_with(".config/wsctl/display.json"));
     }
 }

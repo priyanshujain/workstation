@@ -2,7 +2,7 @@ use std::io::IsTerminal;
 
 use anyhow::Result;
 use console::style;
-use display::{Outcome, agent, arrange, config, names, platform, spaces};
+use display::{Outcome, arrange, config, names, platform, spaces};
 
 pub fn list() -> Result<()> {
     let displays = platform::list_displays()?;
@@ -144,26 +144,10 @@ pub fn status() -> Result<()> {
     };
     println!("  {}  {}", style("spaces ").dim(), spaces);
 
-    let trigger = if agent::is_loaded() {
-        style("loaded").green()
-    } else {
-        style("not loaded, enable services.wsctl.display").yellow()
-    };
-    println!("  {}  {}", style("trigger").dim(), trigger);
-    println!(
-        "  {}  {}",
-        style("watches").dim(),
-        style(agent::WATCHED_PATH).dim()
-    );
     println!(
         "  {}  {}",
         style("config ").dim(),
         style(config::config_path().display()).dim()
-    );
-    println!(
-        "  {}  {}",
-        style("log    ").dim(),
-        style(agent::log_path().display()).dim()
     );
     println!();
 
@@ -171,8 +155,6 @@ pub fn status() -> Result<()> {
 }
 
 fn report(outcome: Outcome) {
-    // Under launchd stdout is a log file and the timer fires every few seconds, so only a
-    // real correction earns a line. Interactively, every outcome is worth printing.
     if !std::io::stdout().is_terminal() {
         match &outcome {
             Outcome::Moved(key) => tracing::info!("restored {key} as the main display"),
