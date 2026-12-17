@@ -324,7 +324,7 @@ fn cache_path_with(handback: Option<&Handback>) -> Option<PathBuf> {
         Some(hb) => data_dir_in(&hb.home),
         None => dirs::data_dir()?,
     };
-    Some(data.join("wsctl").join("disk-report.json"))
+    Some(data.join("workstation").join("disk-report.json"))
 }
 
 fn cache_path_for(inv: &Invocation, home_of: impl Fn(&str) -> Option<PathBuf>) -> Option<PathBuf> {
@@ -852,7 +852,7 @@ mod tests {
             path.display()
         );
         assert!(
-            path.ends_with("wsctl/disk-report.json"),
+            path.ends_with("workstation/disk-report.json"),
             "{}",
             path.display()
         );
@@ -874,7 +874,7 @@ mod tests {
     fn todays_path() -> PathBuf {
         dirs::data_dir()
             .expect("a data dir")
-            .join("wsctl")
+            .join("workstation")
             .join("disk-report.json")
     }
 
@@ -888,7 +888,7 @@ mod tests {
             path.display()
         );
         assert!(
-            path.ends_with("wsctl/disk-report.json"),
+            path.ends_with("workstation/disk-report.json"),
             "{}",
             path.display()
         );
@@ -990,7 +990,7 @@ mod tests {
     #[test]
     fn a_write_lands_the_report_where_it_was_asked_to() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("wsctl").join("disk-report.json");
+        let path = dir.path().join("workstation").join("disk-report.json");
 
         write_cache(&path, &report_at(0), None).unwrap();
 
@@ -1021,7 +1021,7 @@ mod tests {
         // Handing back to the ids this process already has is the most a test
         // without root can do: it exercises the chown, not the privilege drop.
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("wsctl").join("disk-report.json");
+        let path = dir.path().join("workstation").join("disk-report.json");
         let hb = Handback {
             user: "invoker".into(),
             home: dir.path().to_path_buf(),
@@ -1045,7 +1045,7 @@ mod tests {
     #[test]
     fn every_directory_the_run_creates_is_handed_back() {
         let dir = tempfile::tempdir().unwrap();
-        let deep = dir.path().join("Application Support").join("wsctl");
+        let deep = dir.path().join("Application Support").join("workstation");
         let path = deep.join("disk-report.json");
         let hb = Handback {
             user: "invoker".into(),
@@ -1071,7 +1071,7 @@ mod tests {
     #[test]
     fn a_failed_write_is_reported_and_leaves_no_temporary_behind() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("wsctl").join("disk-report.json");
+        let path = dir.path().join("workstation").join("disk-report.json");
         // A directory sitting where the report goes: the rename cannot win.
         std::fs::create_dir_all(&path).unwrap();
 
@@ -1088,8 +1088,12 @@ mod tests {
         let blocked = dir.path().join("file");
         std::fs::write(&blocked, b"not a directory").unwrap();
 
-        let err = write_cache(&blocked.join("wsctl/disk-report.json"), &report_at(0), None)
-            .expect_err("a file cannot be a parent directory");
+        let err = write_cache(
+            &blocked.join("workstation/disk-report.json"),
+            &report_at(0),
+            None,
+        )
+        .expect_err("a file cannot be a parent directory");
         // save() returns this to callers that only warn, which is the contract
         // load_or_refresh relies on: no cache is slower, never broken.
         tracing::warn!("could not write disk report cache: {err}");
