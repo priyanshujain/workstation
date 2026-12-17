@@ -30,6 +30,13 @@ impl AppBundle {
         }
     }
 
+    pub fn is_nix_managed(&self) -> bool {
+        self.path
+            .parent()
+            .and_then(Path::file_name)
+            .is_some_and(|folder| folder == "Home Manager Apps" || folder == "Nix Apps")
+    }
+
     /// First two components of the bundle id: `com.docker.docker` gives
     /// `com.docker`, the namespace its helper daemons also sit in.
     pub fn vendor_prefix(&self) -> Option<String> {
@@ -57,14 +64,26 @@ impl AppBundle {
 /// Where user-installable apps live. `/System/Applications` is deliberately
 /// absent: those are Apple's, SIP-protected, and must never be touched.
 pub fn search_dirs() -> Vec<PathBuf> {
-    let mut dirs = vec![
-        PathBuf::from("/Applications"),
-        PathBuf::from("/Applications/Utilities"),
-    ];
-    if let Some(home) = dirs::home_dir() {
-        dirs.push(home.join("Applications"));
-    }
-    dirs
+    let mut roots = vec![PathBuf::from("/Applications")];
+    roots.extend(dirs::home_dir().map(|home| home.join("Applications")));
+    roots
+        .into_iter()
+        .flat_map(|root| {
+            let folders = app_folders(&root);
+            std::iter::once(root).chain(folders)
+        })
+        .collect()
+}
+
+fn app_folders(root: &Path) -> Vec<PathBuf> {
+    std::fs::read_dir(root)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_none_or(|extension| extension != "app"))
+        .collect()
 }
 
 /// Bundles in `dirs` matching `query`. An exact stem match wins outright;
@@ -117,19 +136,11 @@ pub fn find(query: &str) -> Result<AppBundle> {
         ),
         1 => Ok(AppBundle::read(&matches[0])),
         _ => {
-            let names: Vec<String> = matches
-                .iter()
-                .map(|p| {
-                    p.file_stem()
-                        .unwrap_or_default()
-                        .to_string_lossy()
-                        .into_owned()
-                })
-                .collect();
+            let paths: Vec<String> = matches.iter().map(|p| p.display().to_string()).collect();
             bail!(
-                "'{query}' matches {} apps: {}",
-                names.len(),
-                names.join(", ")
+                "'{query}' matches {} apps, pass one of these paths instead:\n{}",
+                paths.len(),
+                paths.join("\n")
             )
         }
     }
