@@ -92,6 +92,11 @@ in
                   description = "Command that resumes session `{id}`.";
                   example = [ "claude" "--resume" "{id}" ];
                 };
+                keepFlags = lib.mkOption {
+                  type = lib.types.listOf lib.types.str;
+                  default = [ ];
+                  description = "Flags to pass again on resume when the session was running with them.";
+                };
               };
             });
           };
@@ -253,6 +258,7 @@ in
 
     tabs = {
       enable = lib.mkEnableOption "keeping a history of open Rex and browser tabs, with the agent session in each";
+      resume = lib.mkEnableOption "resuming the agents a restart cut off, each in the Rex pane it ran in";
       safari = lib.mkEnableOption "recording Safari tabs, which needs Full Disk Access for Workstation";
       chromium = lib.mkOption {
         type = lib.types.attrsOf lib.types.str;
@@ -344,7 +350,7 @@ in
     })
 
     (lib.mkIf cfg.tabs.enable {
-      xdg.configFile."workstation/tabs.json".text = builtins.toJSON { inherit (cfg.tabs) safari chromium; };
+      xdg.configFile."workstation/tabs.json".text = builtins.toJSON { inherit (cfg.tabs) resume safari chromium; };
       services.workstation.tasks.tabs = {
         title = "Tabs";
         command = [ wsctl "tabs" "record" ];
