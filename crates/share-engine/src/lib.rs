@@ -134,6 +134,13 @@ fn program_name(argv0: &str) -> String {
     name.trim_start_matches('-').to_string()
 }
 
+pub fn rex_server_call(method: &str, args: Value) -> Result<Value> {
+    runtime()?.block_on(async {
+        let (control, _events) = Control::connect(&socket::server_socket()?).await?;
+        control.call(method, args).await
+    })
+}
+
 pub fn rex_call(session_id: &str, method: &str, args: Value) -> Result<Value> {
     runtime()?.block_on(async {
         let (control, _events) = Control::connect(&socket::server_socket()?).await?;
