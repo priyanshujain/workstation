@@ -8,6 +8,8 @@ members = [
     "crates/display",
     "crates/apps",
     "crates/agents",
+    "crates/worker",
+    "crates/backup",
     "crates/share-protocol",
     "crates/share-engine",
     "crates/share-relay",
@@ -46,6 +48,8 @@ disk = { path = "crates/disk" }
 display = { path = "crates/display" }
 apps = { path = "crates/apps" }
 agents = { path = "crates/agents" }
+worker = { path = "crates/worker" }
+backup = { path = "crates/backup" }
 share-protocol = { path = "crates/share-protocol" }
 share-engine = { path = "crates/share-engine" }
 share-relay = { path = "crates/share-relay" }
@@ -70,6 +74,8 @@ path = "src/bin/wsctl-askpass.rs"
 wsctl-core.workspace = true
 apps.workspace = true
 agents.workspace = true
+worker.workspace = true
+backup.workspace = true
 disk.workspace = true
 display.workspace = true
 share-engine.workspace = true

@@ -18,6 +18,7 @@ dependencies = [
  "libc",
  "serde",
  "serde_json",
+ "wsctl-core",
 ]
 
 [[package]]
@@ -270,6 +271,18 @@ dependencies = [
  "tower-layer",
  "tower-service",
  "tracing",
+]
+
+[[package]]
+name = "backup"
+version = "0.1.2"
+dependencies = [
+ "anyhow",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "time",
+ "wsctl-core",
 ]
 
 [[package]]
@@ -1008,11 +1021,11 @@ name = "display"
 version = "0.1.2"
 dependencies = [
  "anyhow",
- "dirs 6.0.0",
  "serde",
  "serde_json",
  "tempfile",
  "tracing",
+ "wsctl-core",
 ]
 
 [[package]]
@@ -5899,12 +5912,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "worker"
+version = "0.1.2"
+dependencies = [
+ "anyhow",
+ "libc",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tracing",
+ "wsctl-core",
+]
+
+[[package]]
 name = "workstation-app"
 version = "0.1.2"
 dependencies = [
  "disk",
  "tauri",
  "tauri-build",
+ "worker",
 ]
 
 [[package]]
@@ -5963,6 +5990,7 @@ dependencies = [
  "agents",
  "anyhow",
  "apps",
+ "backup",
  "clap",
  "console",
  "dirs 6.0.0",
@@ -5980,6 +6008,7 @@ dependencies = [
  "time",
  "tracing",
  "tracing-subscriber",
+ "worker",
  "wsctl-core",
 ]
 
