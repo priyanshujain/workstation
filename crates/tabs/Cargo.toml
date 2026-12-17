@@ -1,0 +1,22 @@
+[package]
+name = "tabs"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "History of open terminal and browser tabs, with the agent session in each"
+
+[dependencies]
+agents.workspace = true
+disk.workspace = true
+share-engine.workspace = true
+wsctl-core.workspace = true
+anyhow.workspace = true
+dirs.workspace = true
+libsql = { version = "0.10", default-features = false, features = ["core"] }
+serde.workspace = true
+serde_json.workspace = true
+tokio = { version = "1.54.1", features = ["rt"] }
+
+[dev-dependencies]
+tempfile = "3"

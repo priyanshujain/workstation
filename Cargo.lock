@@ -4266,6 +4266,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "tabs"
+version = "0.1.2"
+dependencies = [
+ "agents",
+ "anyhow",
+ "dirs 6.0.0",
+ "disk",
+ "libsql",
+ "serde",
+ "serde_json",
+ "share-engine",
+ "tempfile",
+ "tokio",
+ "wsctl-core",
+]
+
+[[package]]
 name = "tao"
 version = "0.38.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6004,6 +6021,7 @@ dependencies = [
  "share-engine",
  "share-protocol",
  "share-relay",
+ "tabs",
  "tempfile",
  "time",
  "tracing",
