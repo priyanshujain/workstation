@@ -16,4 +16,9 @@ tauri-build = { version = "2", features = [] }
 [target.'cfg(target_os = "macos")'.dependencies]
 disk.workspace = true
 worker.workspace = true
-tauri = { version = "2", features = ["tray-icon", "image-png"] }
+dirs.workspace = true
+serde.workspace = true
+tauri = { version = "2", features = ["macos-private-api"] }
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSAccessibility", "NSAlert", "NSApplication", "NSBezierPath", "NSButton", "NSColor", "NSControl", "NSFont", "NSImage", "NSLayoutAnchor", "NSLayoutConstraint", "NSMenu", "NSMenuItem", "NSResponder", "NSStackView", "NSStatusBar", "NSStatusBarButton", "NSStatusItem", "NSTextField", "NSUserInterfaceLayout", "NSView", "NSWindow", "NSWorkspace"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSData", "NSGeometry", "NSString"] }

@@ -1,0 +1,18 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main",
+  "description": "What the Workstation window may ask the app to do",
+  "windows": ["main"],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:window:allow-start-dragging",
+    "core:window:allow-internal-toggle-maximize",
+    "allow-requested-task",
+    "allow-show",
+    "allow-disk-usage",
+    "allow-task-rows",
+    "allow-run-task",
+    "allow-show-log",
+    "allow-open-full-disk-access"
+  ]
+}
