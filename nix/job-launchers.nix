@@ -3,7 +3,8 @@
 { directory, jobs }:
 
 let
-  names = lib.attrNames jobs;
+  inAppBundle = job: lib.hasInfix ".app/Contents/MacOS/" (lib.head job.command);
+  names = lib.attrNames (lib.filterAttrs (_: job: !inAppBundle job) jobs);
   launchers = runCommandCC "job-launchers" { } ''
     mkdir -p $out
     ${lib.concatMapStringsSep "\n" (name: "$CC -Wall -Werror -o $out/${lib.escapeShellArg name} ${./job-launcher.c}") names}
@@ -13,7 +14,7 @@ in
   plists = lib.mapAttrs (name: job:
     writeText "${job.config.Label}.plist" (lib.generators.toPlist { escape = true; } (
       removeAttrs job.config [ "Program" ] // {
-        ProgramArguments = [ "${directory}/${name}" ] ++ job.command;
+        ProgramArguments = lib.optional (!inAppBundle job) "${directory}/${name}" ++ job.command;
       }
     ))) jobs;
 
