@@ -40,7 +40,7 @@ fn ask() -> Result<(), String> {
         .and_then(|pid| pid.parse().ok())
         .and_then(|pid| process_field(pid, "args"));
     let pinentry = find_pinentry().ok_or(
-        "no pinentry found: set WSCTL_PINENTRY or put pinentry-mac, pinentry-qt, pinentry-gnome3 or pinentry on PATH",
+        "no pinentry found: set WORKSTATION_PINENTRY or put pinentry-mac, pinentry-qt, pinentry-gnome3 or pinentry on PATH",
     )?;
     let description = describe(&command, requester.as_deref());
     let mut pin = read_pin(&pinentry, &description)?;
@@ -80,7 +80,7 @@ fn process_field(pid: u32, field: &str) -> Option<String> {
 
 fn describe(command: &str, requester: Option<&str>) -> String {
     let mut description = format!(
-        "wsctl needs your password to run as root:%0A{}",
+        "Workstation needs your password to run as root:%0A{}",
         escape_capped(command, PART_LIMIT)
     );
     if let Some(requester) = requester {
@@ -91,8 +91,13 @@ fn describe(command: &str, requester: Option<&str>) -> String {
 }
 
 fn find_pinentry() -> Option<PathBuf> {
-    if let Some(explicit) = std::env::var_os("WSCTL_PINENTRY").filter(|value| !value.is_empty()) {
+    if let Some(explicit) =
+        std::env::var_os("WORKSTATION_PINENTRY").filter(|value| !value.is_empty())
+    {
         return Some(PathBuf::from(explicit));
+    }
+    if let Some(packaged) = option_env!("WORKSTATION_PINENTRY_DEFAULT") {
+        return Some(PathBuf::from(packaged));
     }
     let path = std::env::var_os("PATH")?;
     PINENTRIES.iter().find_map(|name| {
@@ -119,7 +124,7 @@ fn converse(child: &mut Child, description: &str) -> Result<Vec<u8>, String> {
         output: child.stdout.take().ok_or("pinentry has no stdout")?,
     };
     session.expect_ok()?;
-    session.request("SETTITLE wsctl")?;
+    session.request("SETTITLE Workstation")?;
     session.request(&format!("SETDESC {description}"))?;
     session.request("SETPROMPT Password:")?;
     let pin = session.get_pin();

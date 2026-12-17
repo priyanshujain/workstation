@@ -3,7 +3,7 @@ use std::process::Command;
 
 use crate::Result;
 
-pub const UNATTENDED: &str = "WSCTL_UNATTENDED";
+pub const UNATTENDED: &str = "WORKSTATION_UNATTENDED";
 
 pub fn unattended() -> bool {
     std::env::var_os(UNATTENDED).is_some()
