@@ -37,6 +37,9 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-cargo-
 
+      - name: Install rclone
+        run: ${{ runner.os == 'macOS' && 'brew install rclone' || 'sudo apt-get update && sudo apt-get install -y rclone' }}
+
       - name: Run unit tests
         run: cargo test --workspace
 
