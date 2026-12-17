@@ -28,6 +28,11 @@ pub struct Pane {
     pub program: String,
 }
 
+pub struct Server {
+    pub instance_id: String,
+    pub pid: i32,
+}
+
 pub struct ShareRequest {
     pub session_id: String,
     pub block_id: String,
@@ -72,11 +77,30 @@ pub fn list_tabs() -> Result<Vec<Tab>> {
     })
 }
 
-pub fn list_panes() -> Result<Option<Vec<Pane>>> {
-    let socket = socket::server_socket()?;
-    if std::os::unix::net::UnixStream::connect(&socket).is_err() {
+pub fn server() -> Result<Option<Server>> {
+    let Some(socket) = running_server()? else {
         return Ok(None);
-    }
+    };
+    let status = runtime()?.block_on(async {
+        let (control, _events) = Control::connect(&socket).await?;
+        control.call("server.status", json!({})).await
+    })?;
+    Ok(Some(Server {
+        instance_id: text(&status["instance_id"]),
+        pid: i32::try_from(status["pid"].as_i64().context("Rex reported no pid")?)?,
+    }))
+}
+
+fn running_server() -> Result<Option<std::path::PathBuf>> {
+    let socket = socket::server_socket()?;
+    let running = std::os::unix::net::UnixStream::connect(&socket).is_ok();
+    Ok(running.then_some(socket))
+}
+
+pub fn list_panes() -> Result<Option<Vec<Pane>>> {
+    let Some(socket) = running_server()? else {
+        return Ok(None);
+    };
     runtime()?.block_on(async {
         let (control, _events) = Control::connect(&socket).await?;
         let mut panes = Vec::new();
