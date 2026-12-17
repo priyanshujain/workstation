@@ -21,6 +21,13 @@ pub struct Tab {
     pub title: String,
 }
 
+pub struct Pane {
+    pub tab: Tab,
+    pub pid: Option<i32>,
+    pub cwd: String,
+    pub program: String,
+}
+
 pub struct ShareRequest {
     pub session_id: String,
     pub block_id: String,
@@ -63,6 +70,44 @@ pub fn list_tabs() -> Result<Vec<Tab>> {
         }
         Ok(tabs)
     })
+}
+
+pub fn list_panes() -> Result<Option<Vec<Pane>>> {
+    let socket = socket::server_socket()?;
+    if std::os::unix::net::UnixStream::connect(&socket).is_err() {
+        return Ok(None);
+    }
+    runtime()?.block_on(async {
+        let (control, _events) = Control::connect(&socket).await?;
+        let mut panes = Vec::new();
+        for session in sessions(&control).await? {
+            for tab in session_tabs(&control, &session).await? {
+                panes.push(pane(&control, tab).await);
+            }
+        }
+        Ok(Some(panes))
+    })
+}
+
+async fn pane(control: &Control, tab: Tab) -> Pane {
+    let process = control
+        .terminal(&tab.session_id, &tab.block_id, "process", json!({}))
+        .await
+        .unwrap_or_default();
+    let foreground = &process["foreground"];
+    Pane {
+        pid: foreground["pid"]
+            .as_i64()
+            .and_then(|pid| i32::try_from(pid).ok()),
+        cwd: text(&foreground["cwd"]),
+        program: program_name(&text(&foreground["argv0"])),
+        tab,
+    }
+}
+
+fn program_name(argv0: &str) -> String {
+    let name = argv0.rsplit('/').next().unwrap_or(argv0);
+    name.trim_start_matches('-').to_string()
 }
 
 pub fn rex_call(session_id: &str, method: &str, args: Value) -> Result<Value> {
