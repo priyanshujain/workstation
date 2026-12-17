@@ -4,6 +4,14 @@ self:
 let
   cfg = config.services.wsctl;
   program = job: [ (lib.getExe cfg.package) ] ++ job.command;
+  namedAgents = pkgs.callPackage ../../job-launchers.nix { } {
+    directory = "${config.home.homeDirectory}/Library/Application Support/wsctl/launchers";
+    jobs = lib.mapAttrs (_: agent: {
+      inherit (agent) config;
+      command = lib.optional (agent.config.Program != null) agent.config.Program
+        ++ lib.optionals (agent.config.ProgramArguments != null) agent.config.ProgramArguments;
+    }) (lib.filterAttrs (_: agent: agent.enable) config.launchd.agents);
+  };
 in
 {
   options.services.wsctl = {
@@ -209,6 +217,12 @@ in
     })
 
     (lib.mkIf pkgs.stdenv.isDarwin {
+      home.extraBuilderCommands = lib.mkAfter ''
+        ln -sfn ${pkgs.linkFarmFromDrvs "named-agents" (lib.attrValues namedAgents.plists)} $out/LaunchAgents
+      '';
+      home.activation.jobLaunchers = lib.hm.dag.entryBetween [ "setupLaunchAgents" ] [ "writeBoundary" ]
+        "run ${pkgs.writeShellScript "install-job-launchers" "set -eu\n${namedAgents.install}"}";
+
       launchd.agents = lib.mapAttrs' (name: job: lib.nameValuePair "wsctl-${name}" {
         enable = true;
         config = {
@@ -228,7 +242,7 @@ in
       home.activation.wsctl-app = lib.hm.dag.entryAfter [ "linkGeneration" ]
         "run ${pkgs.bash}/bin/bash ${./install-app.sh} ${cfg.app.package} ${lib.escapeShellArg (toString cfg.app.signingIdentity)}";
 
-      launchd.agents.wsctl-app = {
+      launchd.agents.Workstation = {
         enable = true;
         config = {
           ProgramArguments = [ "/usr/bin/open" "-g" "${config.home.homeDirectory}/Applications/Workstation.app" ];
