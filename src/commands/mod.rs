@@ -15,6 +15,8 @@ pub mod garbage;
 pub mod outdated;
 #[cfg(target_os = "macos")]
 pub mod packages;
+#[cfg(target_os = "macos")]
+pub mod permissions;
 pub mod pins;
 pub mod projects;
 pub mod self_cmd;

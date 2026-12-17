@@ -6,7 +6,7 @@ use console::style;
 use serde::Deserialize;
 use wsctl_core::privilege::confirm;
 
-mod workspace;
+pub mod workspace;
 
 const UNASSIGNABLE: &[&str] = &["public.data", "public.item", "public.content"];
 

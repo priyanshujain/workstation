@@ -33,6 +33,25 @@ pub enum BackupCommand {
     },
 }
 
+#[cfg(target_os = "macos")]
+#[derive(Subcommand)]
+pub enum PermissionsCommand {
+    /// Clear every permission of apps that are no longer installed
+    Clean {
+        /// Don't ask for confirmation
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
+    /// Clear whole lists, such as contacts or automation; installed apps ask again
+    Reset {
+        #[arg(required = true)]
+        lists: Vec<String>,
+        /// Don't ask for confirmation
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
+}
+
 #[derive(Subcommand)]
 pub enum TasksCommand {
     /// Run one task now
@@ -151,6 +170,13 @@ pub enum Commands {
         /// Don't ask for confirmation
         #[arg(short = 'y', long)]
         yes: bool,
+    },
+
+    #[cfg(target_os = "macos")]
+    /// Which apps hold macOS privacy permissions, including apps that are gone
+    Permissions {
+        #[command(subcommand)]
+        sub: Option<PermissionsCommand>,
     },
 
     #[cfg(target_os = "macos")]

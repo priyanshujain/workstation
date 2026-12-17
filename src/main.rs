@@ -12,7 +12,7 @@ use cli::{
     TasksCommand,
 };
 #[cfg(target_os = "macos")]
-use cli::{AppCommand, DisplayCommand, PackagesCommand};
+use cli::{AppCommand, DisplayCommand, PackagesCommand, PermissionsCommand};
 
 fn use_askpass_without_terminal() {
     if std::io::stdin().is_terminal()
@@ -178,6 +178,14 @@ fn main() -> anyhow::Result<()> {
         },
         #[cfg(target_os = "macos")]
         Commands::DefaultApps { yes } => commands::default_apps::run(yes)?,
+        #[cfg(target_os = "macos")]
+        Commands::Permissions { sub } => match sub {
+            None => commands::permissions::list()?,
+            Some(PermissionsCommand::Clean { yes }) => commands::permissions::clean(yes)?,
+            Some(PermissionsCommand::Reset { lists, yes }) => {
+                commands::permissions::reset(&lists, yes)?
+            }
+        },
         #[cfg(target_os = "macos")]
         Commands::App { sub } => match sub {
             AppCommand::Remove {
