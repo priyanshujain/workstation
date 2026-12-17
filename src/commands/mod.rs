@@ -23,6 +23,7 @@ pub mod self_cmd;
 pub mod share;
 pub mod stale_daemons;
 pub mod table;
+pub mod tabs;
 pub mod tasks;
 pub mod upgrade;
 pub mod why;

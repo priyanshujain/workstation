@@ -1,0 +1,105 @@
+use std::path::Path;
+
+use agents::config::Config;
+use agents::sessions;
+use anyhow::{Result, bail};
+use console::style;
+use tabs::{Reading, Store, TERMINAL, Tab};
+
+use super::agents::shown;
+
+pub fn record() -> Result<()> {
+    let failed = save(&tabs::read_all()?)?;
+    if !failed.is_empty() {
+        bail!("{}", failed.join("; "));
+    }
+    Ok(())
+}
+
+pub fn open(urls: bool) -> Result<()> {
+    let readings = tabs::read_all()?;
+    let failed = save(&readings)?;
+    let config = agents::config::load()?;
+    for reading in &readings {
+        if let Ok(tabs) = &reading.tabs {
+            print(
+                &config,
+                &reading.app,
+                &tabs.iter().collect::<Vec<_>>(),
+                urls,
+            );
+        }
+    }
+    for problem in failed {
+        println!("{}", style(problem).yellow());
+    }
+    Ok(())
+}
+
+pub fn closed(days: u64, urls: bool) -> Result<()> {
+    let now = tabs::now();
+    let closed = Store::open()?.closed_since(now.saturating_sub(days * 86_400))?;
+    if closed.is_empty() {
+        println!("nothing closed in the last {days} days");
+    }
+    let config = agents::config::load()?;
+    for together in closed.chunk_by(|a, b| a.last_seen == b.last_seen) {
+        let ago = worker::span(now.saturating_sub(together[0].last_seen));
+        println!("{}", style(format!("closed {ago} ago")).bold());
+        for of_app in together.chunk_by(|a, b| a.app == b.app) {
+            let tabs: Vec<&Tab> = of_app.iter().map(|closed| &closed.tab).collect();
+            print(&config, &of_app[0].app, &tabs, urls);
+        }
+    }
+    Ok(())
+}
+
+fn save(readings: &[Reading]) -> Result<Vec<String>> {
+    let store = Store::open()?;
+    let now = tabs::now();
+    let mut failed = Vec::new();
+    for reading in readings {
+        match &reading.tabs {
+            Ok(tabs) => store.record(&reading.app, tabs, now)?,
+            Err(error) => failed.push(format!("{} not recorded: {error:#}", reading.app)),
+        }
+    }
+    Ok(failed)
+}
+
+fn print(config: &Config, app: &str, tabs: &[&Tab], urls: bool) {
+    if app != TERMINAL && !urls {
+        println!("{app}: {} tabs, --urls lists them", tabs.len());
+        return;
+    }
+    println!("{app}: {} tabs", tabs.len());
+    for tab in tabs {
+        if app == TERMINAL {
+            print_terminal(config, tab);
+        } else {
+            println!("  {}  {}", tab.key, style(&tab.title).dim());
+        }
+    }
+}
+
+fn print_terminal(config: &Config, tab: &Tab) {
+    let place = style(&tab.place).dim();
+    println!("  {:<8} {}  {place}", tab.program, tab.title);
+    let resume = tab
+        .session
+        .as_ref()
+        .and_then(|id| sessions::resume_command(config, &tab.program, id));
+    match resume {
+        Some(resume) if tab.cwd.is_empty() => println!("           {resume}"),
+        Some(resume) => println!("           cd {} && {resume}", quoted(&tab.cwd)),
+        None => println!("           {}", shown(Some(Path::new(&tab.cwd)))),
+    }
+}
+
+fn quoted(path: &str) -> String {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "/._-+@".contains(c);
+    if path.chars().all(plain) {
+        return path.to_string();
+    }
+    format!("'{}'", path.replace('\'', r"'\''"))
+}

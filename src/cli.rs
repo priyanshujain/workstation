@@ -53,6 +53,24 @@ pub enum PermissionsCommand {
 }
 
 #[derive(Subcommand)]
+pub enum TabsCommand {
+    /// Tabs that were open before, such as before a restart, with how to resume each agent
+    Closed {
+        /// How many days back to look
+        #[arg(long, default_value_t = 7)]
+        days: u64,
+
+        /// List browser tabs too, instead of counting them
+        #[arg(long)]
+        urls: bool,
+    },
+
+    /// Save what is open now (what the background task runs)
+    #[command(hide = true)]
+    Record,
+}
+
+#[derive(Subcommand)]
 pub enum TasksCommand {
     /// Run one task now
     Run { name: String },
@@ -145,6 +163,17 @@ pub enum Commands {
     Tasks {
         #[command(subcommand)]
         sub: Option<TasksCommand>,
+    },
+
+    /// Open terminal and browser tabs, with how to resume the agent session in each
+    #[command(args_conflicts_with_subcommands = true)]
+    Tabs {
+        #[command(subcommand)]
+        sub: Option<TabsCommand>,
+
+        /// List browser tabs too, instead of counting them
+        #[arg(long)]
+        urls: bool,
     },
 
     /// Run the background tasks in the foreground, where there is no menu bar app

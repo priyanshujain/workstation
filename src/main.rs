@@ -9,7 +9,7 @@ use std::io::IsTerminal;
 
 use cli::{
     AgentsCommand, BackupCommand, Cli, Commands, DiskCommand, SelfCommand, ShareCommand, ShareMode,
-    TasksCommand,
+    TabsCommand, TasksCommand,
 };
 #[cfg(target_os = "macos")]
 use cli::{AppCommand, DisplayCommand, PackagesCommand, PermissionsCommand};
@@ -163,6 +163,11 @@ fn main() -> anyhow::Result<()> {
         Commands::Tasks { sub } => match sub {
             None => commands::tasks::list()?,
             Some(TasksCommand::Run { name }) => commands::tasks::run(&name)?,
+        },
+        Commands::Tabs { sub, urls } => match sub {
+            None => commands::tabs::open(urls)?,
+            Some(TabsCommand::Closed { days, urls }) => commands::tabs::closed(days, urls)?,
+            Some(TabsCommand::Record) => commands::tabs::record()?,
         },
         Commands::Worker => commands::tasks::work()?,
         Commands::Agents { sub } => match sub {

@@ -189,7 +189,7 @@ fn describe_leftover(leftover: &Leftover) -> String {
     }
 }
 
-fn shown(path: Option<&Path>) -> String {
+pub fn shown(path: Option<&Path>) -> String {
     let Some(path) = path else {
         return "?".into();
     };
