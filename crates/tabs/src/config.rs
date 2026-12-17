@@ -9,6 +9,8 @@ pub struct Config {
     #[serde(default)]
     pub safari: bool,
     #[serde(default)]
+    pub resume: bool,
+    #[serde(default)]
     pub chromium: BTreeMap<String, String>,
 }
 

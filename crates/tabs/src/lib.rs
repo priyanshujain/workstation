@@ -1,6 +1,7 @@
 mod chromium;
 mod config;
 mod database;
+mod resume;
 #[cfg(target_os = "macos")]
 mod safari;
 mod store;
@@ -12,6 +13,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use agents::process::Table;
 use anyhow::Result;
 
+pub use resume::{Outcome, resume, resume_after_restart};
 pub use store::{Closed, Store};
 
 pub const TERMINAL: &str = "Rex";
@@ -25,6 +27,7 @@ pub struct Tab {
     pub cwd: String,
     pub program: String,
     pub session: Option<String>,
+    pub flags: String,
 }
 
 pub struct Reading {
@@ -53,6 +56,23 @@ pub fn read_all() -> Result<Vec<Reading>> {
         });
     }
     Ok(readings)
+}
+
+pub fn resume_command(agents: &agents::config::Config, tab: &Tab) -> Option<String> {
+    let id = tab.session.as_deref()?;
+    let resume = agents::sessions::resume_command(agents, &tab.program, id, &tab.flags)?;
+    if tab.cwd.is_empty() {
+        return Some(resume);
+    }
+    Some(format!("cd {} && {resume}", quoted(&tab.cwd)))
+}
+
+fn quoted(path: &str) -> String {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "/._-+@".contains(c);
+    if path.chars().all(plain) {
+        return path.to_string();
+    }
+    format!("'{}'", path.replace('\'', r"'\''"))
 }
 
 pub fn now() -> u64 {

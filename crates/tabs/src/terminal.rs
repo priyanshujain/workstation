@@ -37,6 +37,7 @@ fn join(panes: Vec<Pane>, live: Vec<Live>) -> Vec<Tab> {
                 cwd: pane.cwd,
                 program: pane.program,
                 session: None,
+                flags: String::new(),
             }),
     );
     tabs
@@ -102,6 +103,7 @@ fn agent_tab(agent: Live, pane: Option<&Pane>) -> Tab {
             .unwrap_or_default(),
         program: agent.agent,
         session: agent.id,
+        flags: agent.flags,
     }
 }
 
@@ -139,6 +141,7 @@ mod tests {
             name: name.into(),
             pid,
             cwd: None,
+            flags: String::new(),
         }
     }
 
