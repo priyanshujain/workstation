@@ -5,6 +5,7 @@ use serde::Deserialize;
 
 #[derive(Debug, Default, Deserialize)]
 pub struct Config {
+    #[cfg(target_os = "macos")]
     #[serde(default)]
     pub safari: bool,
     #[serde(default)]
