@@ -19,7 +19,7 @@ const CLOSED: &str = "
         WHERE later.pane = tabs.pane AND later.last_seen > tabs.last_seen
     ))
     ORDER BY seen DESC, app, id";
-const SHUTDOWN_SECS: i64 = 180;
+const SHUTDOWN_SECS: i64 = 90;
 const LOST: &str = "
     SELECT key, place, title, cwd, program, session, pane, flags, app, max(last_seen) AS seen
     FROM tabs
