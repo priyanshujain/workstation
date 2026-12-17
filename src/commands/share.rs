@@ -580,10 +580,7 @@ fn start_background(
 }
 
 fn shares_dir() -> PathBuf {
-    std::env::var_os("XDG_STATE_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| dirs::home_dir().unwrap_or_default().join(".local/state"))
-        .join("wsctl/shares")
+    wsctl_core::paths::state("shares")
 }
 
 fn file_stem(block_id: &str) -> String {
@@ -651,17 +648,14 @@ pub fn relay(mut config: share_relay::RelayConfig, secret_file: &Path) -> Result
 }
 
 fn config_path() -> PathBuf {
-    std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| dirs::home_dir().unwrap_or_default().join(".config"))
-        .join("wsctl/share.json")
+    wsctl_core::paths::config("share.json")
 }
 
 fn load_config() -> Result<Config> {
     let path = config_path();
     let raw = std::fs::read_to_string(&path).with_context(|| {
         format!(
-            "could not read {}; declare services.wsctl.share",
+            "could not read {}; declare services.workstation.share",
             path.display()
         )
     })?;

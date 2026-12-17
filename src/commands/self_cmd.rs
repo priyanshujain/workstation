@@ -50,19 +50,14 @@ fn delete_binary(path: &Path) -> Result<()> {
     std::fs::remove_file(path).with_context(|| format!("failed to remove {}", path.display()))
 }
 
-/// The data wsctl leaves behind once the binary is gone: the job logs,
-/// the disk report in Application Support, and the display pin in ~/.config.
 fn purge_paths() -> Vec<PathBuf> {
-    let mut paths = Vec::new();
-    #[cfg(target_os = "macos")]
-    {
-        paths.push(display::agent::log_path());
-        if let Some(dir) = display::config::config_path().parent() {
-            paths.push(dir.to_path_buf());
-        }
-    }
+    let mut paths = vec![
+        wsctl_core::paths::logs(),
+        wsctl_core::paths::config(""),
+        wsctl_core::paths::state(""),
+    ];
     if let Some(data) = dirs::data_dir() {
-        paths.push(data.join("wsctl"));
+        paths.push(data.join("workstation"));
     }
     paths
 }
@@ -98,13 +93,9 @@ mod tests {
     #[test]
     fn purge_covers_logs_config_and_data() {
         let paths = purge_paths();
-        #[cfg(target_os = "macos")]
-        {
-            let has = |suffix: &str| paths.iter().any(|p| p.ends_with(suffix));
-            assert!(has("Library/Logs/wsctl-display.log"));
-            assert!(has(".config/wsctl"));
-        }
-        assert!(paths.contains(&dirs::data_dir().unwrap().join("wsctl")));
+        assert!(paths.contains(&wsctl_core::paths::logs()));
+        assert!(paths.contains(&wsctl_core::paths::config("")));
+        assert!(paths.contains(&dirs::data_dir().unwrap().join("workstation")));
     }
 
     #[test]

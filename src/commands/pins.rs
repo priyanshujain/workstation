@@ -82,7 +82,7 @@ fn tracked(target: &Target) -> Result<BTreeSet<String>> {
     } else {
         format!("homeConfigurations.\"{user}@{}\".config", target.host)
     };
-    let attr = format!("{}#{home}.services.wsctl.trackInputs", target.flake);
+    let attr = format!("{}#{home}.services.workstation.trackInputs", target.flake);
     Ok(serde_json::from_str(&output(
         "nix",
         &["eval", "--json", &attr],

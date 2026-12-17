@@ -153,7 +153,7 @@ fn load_config() -> Result<Config> {
     let config = config::load()?;
     if config.agents.is_empty() {
         bail!(
-            "no agents declared: set services.wsctl.agents, which writes {}",
+            "no agents declared: set services.workstation.agents, which writes {}",
             config::path().display()
         );
     }

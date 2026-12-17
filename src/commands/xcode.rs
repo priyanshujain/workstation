@@ -17,10 +17,7 @@ struct Config {
 }
 
 fn config_path() -> PathBuf {
-    std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| dirs::home_dir().unwrap_or_default().join(".config"))
-        .join("wsctl/xcode.json")
+    wsctl_core::paths::config("xcode.json")
 }
 
 fn load() -> Result<Option<Config>> {

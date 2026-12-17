@@ -99,7 +99,7 @@ fn run_sudo(args: &[&str]) -> Result<()> {
 fn scratch_dir() -> Result<std::path::PathBuf> {
     let scratch = dirs::cache_dir()
         .unwrap_or_else(std::env::temp_dir)
-        .join("wsctl");
+        .join("workstation");
     std::fs::create_dir_all(&scratch)?;
     Ok(scratch)
 }

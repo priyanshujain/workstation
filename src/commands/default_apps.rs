@@ -32,10 +32,7 @@ pub struct Report {
 }
 
 fn rules_path() -> PathBuf {
-    std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| dirs::home_dir().unwrap_or_default().join(".config"))
-        .join("wsctl/default-apps.json")
+    wsctl_core::paths::config("default-apps.json")
 }
 
 fn load() -> Result<Option<Rules>> {

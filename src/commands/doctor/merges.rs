@@ -16,11 +16,7 @@ struct Merge {
 }
 
 fn config(name: &str) -> PathBuf {
-    std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home().join(".config"))
-        .join("wsctl")
-        .join(name)
+    wsctl_core::paths::config(name)
 }
 
 fn load<T: for<'de> Deserialize<'de>>(name: &str) -> Result<BTreeMap<String, T>> {
