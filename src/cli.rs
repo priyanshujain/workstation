@@ -83,6 +83,12 @@ pub enum TabsCommand {
 }
 
 #[derive(Subcommand)]
+pub enum UpdatesCommand {
+    /// Check now and save the report (what the background task runs)
+    Check,
+}
+
+#[derive(Subcommand)]
 pub enum TasksCommand {
     /// Run one task now
     Run { name: String },
@@ -130,6 +136,16 @@ pub enum Commands {
     Outdated {
         /// Flake holding the configuration, with an optional #host (defaults to `hostname -s`)
         #[arg(long, default_value_t = default_flake())]
+        flake: String,
+    },
+
+    /// What needs updating, and installed tools and packages with known vulnerabilities
+    Updates {
+        #[command(subcommand)]
+        sub: Option<UpdatesCommand>,
+
+        /// Flake holding the configuration, with an optional #host (defaults to `hostname -s`)
+        #[arg(long, default_value_t = default_flake(), global = true)]
         flake: String,
     },
 

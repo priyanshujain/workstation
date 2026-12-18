@@ -9,7 +9,7 @@ use std::io::IsTerminal;
 
 use cli::{
     AgentsCommand, BackupCommand, Cli, Commands, DiskCommand, SelfCommand, ShareCommand, ShareMode,
-    TabsCommand, TasksCommand,
+    TabsCommand, TasksCommand, UpdatesCommand,
 };
 #[cfg(target_os = "macos")]
 use cli::{AppCommand, DisplayCommand, PackagesCommand, PermissionsCommand};
@@ -87,6 +87,10 @@ fn main() -> anyhow::Result<()> {
         Commands::Outdated { flake } => {
             commands::outdated::run(&commands::apply::Target::parse(&flake)?)?;
         }
+        Commands::Updates { sub, flake } => match sub {
+            None => commands::updates::show()?,
+            Some(UpdatesCommand::Check) => commands::updates::check(&flake)?,
+        },
         Commands::Upgrade {
             inputs,
             snapshot,

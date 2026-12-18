@@ -1,9 +1,11 @@
+pub mod advisories;
 pub mod agents;
 #[cfg(target_os = "macos")]
 pub mod app;
 pub mod apply;
 pub mod audit;
 pub mod backup;
+pub mod deadline;
 #[cfg(target_os = "macos")]
 pub mod default_apps;
 pub mod disk;
@@ -25,7 +27,9 @@ pub mod stale_daemons;
 pub mod table;
 pub mod tabs;
 pub mod tasks;
+pub mod updates;
 pub mod upgrade;
+pub mod vulnerabilities;
 pub mod why;
 #[cfg(target_os = "macos")]
 pub mod xcode;
