@@ -1,19 +1,12 @@
 use std::path::PathBuf;
-use std::time::SystemTime;
 
 use crate::cleanup::{CleanAction, Measure, Target};
 use crate::conventions::{self, Kind, Places};
 use crate::projects::Project;
 
 pub const LOG_IDLE_DAYS: u64 = 30;
-pub const PROJECT_IDLE_DAYS: u64 = 30;
 
-pub fn offers(
-    places: &Places,
-    closed: &[PathBuf],
-    projects: &[Project],
-    now: SystemTime,
-) -> Vec<Target> {
+pub fn offers(places: &Places, closed: &[PathBuf], projects: &[Project]) -> Vec<Target> {
     let mut targets: Vec<Target> = conventions::rules(places, closed)
         .into_iter()
         .filter(|rule| rule.path.is_dir())
@@ -28,9 +21,6 @@ pub fn offers(
         .collect();
 
     for project in projects {
-        if !project.is_idle_for(PROJECT_IDLE_DAYS, now) {
-            continue;
-        }
         for artifact in &project.artifacts {
             targets.push(Target::new(
                 format!(
@@ -166,7 +156,7 @@ mod tests {
     use crate::projects::{Artifact, ProjectKind};
     use std::fs;
     use std::path::Path;
-    use std::time::Duration;
+    use std::time::{Duration, SystemTime};
 
     fn places(home: &Path) -> Places {
         Places {
@@ -210,10 +200,7 @@ mod tests {
             fs::create_dir_all(home.path().join(dir)).unwrap();
         }
 
-        let offered = actions(
-            &offers(&places(home.path()), &[], &[], SystemTime::now()),
-            home.path(),
-        );
+        let offered = actions(&offers(&places(home.path()), &[], &[]), home.path());
 
         assert_eq!(
             offered,
@@ -231,7 +218,7 @@ mod tests {
         let mut places = places(home.path());
         places.apps.add("com.example.Editor", "Editor");
 
-        let targets = offers(&places, &[], &[], SystemTime::now());
+        let targets = offers(&places, &[], &[]);
         let live = crate::liveness::Liveness::running_from_test(
             "/Applications/Editor.app/Contents/MacOS/Editor",
         );
@@ -244,37 +231,28 @@ mod tests {
     }
 
     #[test]
-    fn only_build_output_of_idle_projects_is_offered() {
+    fn build_output_is_offered_however_recently_the_project_changed() {
         let home = tempfile::tempdir().unwrap();
-        let now = SystemTime::now();
-        let project = |name: &str, days: u64| Project {
-            root: home.path().join(name),
+        let project = Project {
+            root: home.path().join("fresh"),
             kind: ProjectKind::Cargo,
             artifacts: vec![Artifact {
-                path: home.path().join(name).join("target"),
+                path: home.path().join("fresh/target"),
                 size: 10,
             }],
-            last_active: Some(now - Duration::from_secs(days * 86_400)),
+            last_active: Some(SystemTime::now()),
         };
 
-        let offered = actions(
-            &offers(
-                &places(home.path()),
-                &[],
-                &[project("old", 40), project("fresh", 2)],
-                now,
-            ),
-            home.path(),
-        );
+        let offered = actions(&offers(&places(home.path()), &[], &[project]), home.path());
 
         assert_eq!(
             offered,
             vec![(
                 format!(
-                    "Build output > {}/old",
+                    "Build output > {}/fresh",
                     home.path().file_name().unwrap().to_string_lossy()
                 ),
-                format!("delete {}", home.path().join("old/target").display())
+                format!("delete {}", home.path().join("fresh/target").display())
             )]
         );
     }
@@ -298,7 +276,7 @@ mod tests {
             last_active: Some(SystemTime::now() - Duration::from_secs(90 * 86_400)),
         };
 
-        let targets = offers(&places(home.path()), &[], &[project], SystemTime::now());
+        let targets = offers(&places(home.path()), &[], &[project]);
         let ids = ids(&targets);
 
         let unique: std::collections::HashSet<&String> = ids.iter().collect();
@@ -319,7 +297,7 @@ mod tests {
         fs::create_dir_all(home.path().join("Library/Logs/tool")).unwrap();
         fs::create_dir_all(home.path().join(".Trash")).unwrap();
 
-        let offered = actions(&offers(&places, &[], &[], SystemTime::now()), home.path());
+        let offered = actions(&offers(&places, &[], &[]), home.path());
 
         assert!(offered.contains(&(
             "Logs > tool".to_string(),

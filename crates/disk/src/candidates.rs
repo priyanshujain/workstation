@@ -16,12 +16,11 @@ pub struct Candidate {
 }
 
 pub fn discover(closed: &[PathBuf]) -> Vec<Candidate> {
-    let now = SystemTime::now();
-    let projects = crate::report::load(now)
+    let projects = crate::report::load(SystemTime::now())
         .map(|report| report.to_projects())
         .unwrap_or_default();
     let targets = Places::current()
-        .map(|places| offers(&places, closed, &projects, now))
+        .map(|places| offers(&places, closed, &projects))
         .unwrap_or_default();
     ids(&targets)
         .into_iter()
@@ -171,7 +170,7 @@ fn path_inside(
         let root = root.as_ref()?;
         (drillable(&candidate.target) && path.starts_with(root)).then_some(candidate)
     }) else {
-        bail!("{name}: not inside any cleanup candidate");
+        bail!("{name}: Workstation has no rule to clean this");
     };
     if crate::sweep::is_closed(&path, closed) {
         bail!("{name}: left closed, needs Full Disk Access");
