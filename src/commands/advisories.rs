@@ -72,7 +72,7 @@ impl Sources {
             }
             Product::Python => osv::query("Bitnami", "python", version),
             Product::Ruby => osv::query("Bitnami", "ruby", version),
-            Product::Java => osv::query("Bitnami", "java", version),
+            Product::Java => osv::query("Bitnami", "java", &release_line(version, 3).join(".")),
             Product::Rust => self.nvd.findings("rust-lang", "rust", version),
         }
     }
