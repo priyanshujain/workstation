@@ -436,7 +436,7 @@ in
         xcodes = lib.getExe' pkgs.xcodes "xcodes";
       };
       services.workstation.checks.xcode.command =
-        "${lib.getExe' pkgs.xcodes "xcodes"} installed | grep -F '(Selected)' | grep -q '^${cfg.xcode.version} '";
+        "${lib.getExe' pkgs.xcodes "xcodes"} installed | grep -F '(Selected)' | grep -q '^${cfg.xcode.version} ' && ! test -e \"$(xcode-select -p)/../_MASReceipt\"";
     })
 
     (lib.mkIf (cfg.share != null) {
