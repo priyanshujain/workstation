@@ -1,18 +1,30 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main",
-  "description": "What the Workstation window may ask the app to do",
-  "windows": ["main"],
+  "description": "What the Workstation Settings window may ask the app to do",
+  "windows": [
+    "main"
+  ],
   "permissions": [
     "core:event:allow-listen",
     "core:window:allow-start-dragging",
     "core:window:allow-internal-toggle-maximize",
-    "allow-requested-task",
+    "allow-opening-page",
+    "allow-remember-page",
     "allow-show",
     "allow-disk-usage",
+    "allow-action-items",
+    "allow-system-info",
+    "allow-app-inventory",
+    "allow-open-tabs",
+    "allow-displays",
+    "allow-backup-sets",
+    "allow-run-history",
+    "allow-updates-report",
     "allow-task-rows",
     "allow-run-task",
     "allow-show-log",
+    "allow-open-advisory",
     "allow-open-full-disk-access"
   ]
 }

@@ -1,0 +1,102 @@
+use serde::Serialize;
+use tabs::{Closed, Store, Tab};
+
+const RECENT_DAYS: u64 = 7;
+const RECENT_LIMIT: usize = 40;
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenTabs {
+    apps: Vec<AppTabs>,
+    closed: Vec<ClosedTab>,
+    problem: Option<String>,
+    closed_problem: Option<String>,
+}
+
+#[derive(Serialize)]
+struct AppTabs {
+    app: String,
+    tabs: Vec<TabLine>,
+    problem: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TabLine {
+    title: String,
+    place: String,
+    resume: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ClosedTab {
+    app: String,
+    closed_at: u64,
+    #[serde(flatten)]
+    tab: TabLine,
+}
+
+impl OpenTabs {
+    pub fn read() -> Self {
+        let agents = agents::config::load().unwrap_or_default();
+        let line = |tab: &Tab| TabLine {
+            title: if tab.title.is_empty() {
+                tab.key.clone()
+            } else {
+                tab.title.clone()
+            },
+            place: tab.place.clone(),
+            resume: tabs::resume_command(&agents, tab),
+        };
+        let (apps, problem) = match tabs::read_all() {
+            Ok(readings) => (
+                readings
+                    .into_iter()
+                    .map(|reading| match reading.tabs {
+                        Ok(tabs) => AppTabs {
+                            app: reading.app,
+                            tabs: tabs.iter().map(line).collect(),
+                            problem: None,
+                        },
+                        Err(error) => AppTabs {
+                            app: reading.app,
+                            tabs: Vec::new(),
+                            problem: Some(format!("{error:#}")),
+                        },
+                    })
+                    .collect(),
+                None,
+            ),
+            Err(error) => (Vec::new(), Some(format!("{error:#}"))),
+        };
+        let (closed, closed_problem) = match recently_closed() {
+            Ok(closed) => (closed, None),
+            Err(error) => (Vec::new(), Some(format!("{error:#}"))),
+        };
+        Self {
+            apps,
+            closed: closed
+                .into_iter()
+                .map(|closed| ClosedTab {
+                    tab: line(&closed.tab),
+                    app: closed.app,
+                    closed_at: closed.last_seen,
+                })
+                .collect(),
+            problem,
+            closed_problem,
+        }
+    }
+}
+
+fn recently_closed() -> anyhow::Result<Vec<Closed>> {
+    if !wsctl_core::paths::state("tabs.sqlite").exists() {
+        return Ok(Vec::new());
+    }
+    let since = tabs::now().saturating_sub(RECENT_DAYS * 86_400);
+    let mut closed = Store::open()?.closed_since(since)?;
+    closed.sort_by_key(|closed| std::cmp::Reverse(closed.last_seen));
+    closed.truncate(RECENT_LIMIT);
+    Ok(closed)
+}

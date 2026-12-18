@@ -6,19 +6,18 @@ use objc2::{
     AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel,
 };
 use objc2_app_kit::{
-    NSAccessibility, NSAlert, NSAlertFirstButtonReturn, NSApplication, NSAutoresizingMaskOptions,
-    NSBezierPath, NSColor, NSFont, NSImage, NSLayoutAttribute, NSLayoutConstraintOrientation,
-    NSMenu, NSMenuDelegate, NSMenuItem, NSStackView, NSStackViewGravity, NSStatusBar, NSStatusItem,
-    NSTextField, NSUserInterfaceLayoutOrientation, NSVariableStatusItemLength, NSView,
+    NSAccessibility, NSAutoresizingMaskOptions, NSBezierPath, NSColor, NSFont, NSImage,
+    NSLayoutAttribute, NSLayoutConstraintOrientation, NSMenu, NSMenuDelegate, NSMenuItem,
+    NSStackView, NSStackViewGravity, NSStatusBar, NSStatusItem, NSTextField,
+    NSUserInterfaceLayoutOrientation, NSVariableStatusItemLength, NSView,
 };
 use objc2_foundation::{
     NSArray, NSData, NSEdgeInsets, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString,
 };
 use tauri::AppHandle;
-use worker::Places;
 
 use crate::disk_usage::DiskUsage;
-use crate::{task_rows, window};
+use crate::{attention, task_rows, window};
 
 const WIDTH: f64 = 290.0;
 const BAR_HEIGHT: f64 = 6.0;
@@ -36,13 +35,7 @@ struct Tray {
 struct State {
     app: AppHandle,
     disk: Retained<NSMenuItem>,
-    problem: RefCell<Option<Problem>>,
-}
-
-#[derive(PartialEq)]
-struct Problem {
-    line: String,
-    task: Option<String>,
+    attention: RefCell<Option<String>>,
 }
 
 define_class!(
@@ -63,22 +56,19 @@ define_class!(
     }
 
     impl Controller {
-        #[unsafe(method(openWindow:))]
-        fn open_window(&self, _sender: &AnyObject) {
+        #[unsafe(method(openSettings:))]
+        fn open_settings(&self, _sender: &AnyObject) {
             window::open(&self.ivars().app);
         }
 
-        #[unsafe(method(openProblem:))]
-        fn open_problem(&self, _sender: &AnyObject) {
-            let task = self.ivars().problem.borrow().as_ref().and_then(|it| it.task.clone());
-            window::open_tasks(&self.ivars().app, task);
+        #[unsafe(method(openHome:))]
+        fn open_home(&self, _sender: &AnyObject) {
+            window::open_home(&self.ivars().app);
         }
 
         #[unsafe(method(quit:))]
-        fn quit(&self, _sender: Option<&AnyObject>) {
-            if confirms_quit(self.mtm()) {
-                self.ivars().app.exit(0);
-            }
+        fn quit(&self, _sender: &AnyObject) {
+            self.ivars().app.exit(0);
         }
     }
 );
@@ -117,7 +107,7 @@ pub fn create(app: &AppHandle) {
     let state = State {
         app: app.clone(),
         disk: NSMenuItem::new(mtm),
-        problem: RefCell::default(),
+        attention: RefCell::default(),
     };
     let controller: Retained<Controller> =
         unsafe { msg_send![super(Controller::alloc(mtm).set_ivars(state)), init] };
@@ -144,42 +134,15 @@ pub fn create(app: &AppHandle) {
     refresh(app);
 }
 
-pub fn ask_to_quit() {
-    TRAY.with(|tray| {
-        if let Some(tray) = tray.get() {
-            let nothing = None::<&AnyObject>;
-            // SAFETY: the controller implements quit: and lives as long as the app.
-            let () = unsafe {
-                msg_send![&*tray.controller, performSelector: sel!(quit:), withObject: nothing, afterDelay: 0.0]
-            };
-        }
-    });
-}
-
-fn confirms_quit(mtm: MainThreadMarker) -> bool {
-    let app = NSApplication::sharedApplication(mtm);
-    if app.modalWindow().is_some() {
-        return false;
-    }
-    #[allow(deprecated)]
-    app.activateIgnoringOtherApps(true);
-    let alert = NSAlert::new(mtm);
-    alert.setMessageText(&NSString::from_str("Quit Workstation?"));
-    alert.setInformativeText(&NSString::from_str(
-        "Its background tasks stop until you open it again.",
-    ));
-    alert.addButtonWithTitle(&NSString::from_str("Quit"));
-    alert.addButtonWithTitle(&NSString::from_str("Cancel"));
-    alert.runModal() == NSAlertFirstButtonReturn
-}
-
 fn refresh(app: &AppHandle) {
     let app = app.clone();
     std::thread::spawn(move || {
-        let problem = problem();
-        on_tray(&app, move |tray| tray.show_problem(problem));
         let usage = DiskUsage::read();
-        on_tray(&app, move |tray| show_disk(&tray.controller, Some(&usage)));
+        let line = attention_line(&usage);
+        on_tray(&app, move |tray| {
+            show_disk(&tray.controller, Some(&usage));
+            tray.show_attention(line);
+        });
     });
 }
 
@@ -199,12 +162,12 @@ fn show_disk(controller: &Controller, usage: Option<&DiskUsage>) {
 }
 
 impl Tray {
-    fn show_problem(&self, problem: Option<Problem>) {
+    fn show_attention(&self, line: Option<String>) {
         let state = self.controller.ivars();
-        if *state.problem.borrow() == problem {
+        if *state.attention.borrow() == line {
             return;
         }
-        state.problem.replace(problem);
+        state.attention.replace(line);
         if let Some(menu) = self.item.menu(self.controller.mtm()) {
             self.controller.fill(&menu);
         }
@@ -218,13 +181,14 @@ impl Controller {
         menu.addItem(&self.ivars().disk);
         menu.addItem(&NSMenuItem::separatorItem(mtm));
 
-        if let Some(problem) = &*self.ivars().problem.borrow() {
-            menu.addItem(&self.action(&problem.line, sel!(openProblem:), ""));
+        if let Some(line) = &*self.ivars().attention.borrow() {
+            menu.addItem(&self.action(line, sel!(openHome:), ""));
             menu.addItem(&NSMenuItem::separatorItem(mtm));
         }
 
-        menu.addItem(&self.action("Open Workstation…", sel!(openWindow:), ""));
-        menu.addItem(&self.action("Quit…", sel!(quit:), "q"));
+        menu.addItem(&self.action("Settings…", sel!(openSettings:), ","));
+        menu.addItem(&NSMenuItem::separatorItem(mtm));
+        menu.addItem(&self.action("Quit Workstation", sel!(quit:), "q"));
     }
 
     fn action(&self, title: &str, action: objc2::runtime::Sel, key: &str) -> Retained<NSMenuItem> {
@@ -241,26 +205,15 @@ impl Controller {
     }
 }
 
-fn problem() -> Option<Problem> {
-    let Ok(rows) = task_rows::read(&Places::default()) else {
-        return Some(Problem {
-            line: "Tasks unavailable".into(),
-            task: None,
-        });
-    };
-    let mut problems = rows.into_iter().filter_map(|row| {
-        row.problem().map(|line| Problem {
-            line,
-            task: Some(row.name),
-        })
-    });
-    let first = problems.next()?;
-    match problems.count() {
-        0 => Some(first),
-        others => Some(Problem {
-            line: format!("{} tasks need attention", others + 1),
-            task: None,
-        }),
+fn attention_line(usage: &DiskUsage) -> Option<String> {
+    let urgent: Vec<_> = attention::read(usage, task_rows::now())
+        .into_iter()
+        .filter(|item| item.urgent)
+        .collect();
+    match urgent.as_slice() {
+        [] => None,
+        [only] => Some(only.title.clone()),
+        many => Some(format!("{} things need attention", many.len())),
     }
 }
 

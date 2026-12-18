@@ -1,7 +1,7 @@
+use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
 
 use objc2_app_kit::NSWorkspace;
-use serde::Serialize;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::window::{Effect, EffectState, EffectsBuilder};
 use tauri::{
@@ -9,18 +9,15 @@ use tauri::{
     Wry,
 };
 
-use crate::tray;
-
 const LABEL: &str = "main";
 const QUIT: &str = "quit";
-
-#[derive(Serialize)]
-pub struct TaskRequest {
-    name: Option<String>,
-}
+const HOME: &str = "home";
+const FIXED_PAGES: [&str; 4] = [HOME, "system", "apps", "disk"];
+const JOB_PAGE: &str = "job-";
+const LONGEST_PAGE: usize = 256;
 
 #[derive(Default)]
-pub struct RequestedTask(Mutex<Option<TaskRequest>>);
+pub struct RequestedPage(Mutex<Option<String>>);
 
 pub fn open(app: &AppHandle) {
     if app.get_webview_window(LABEL).is_some() {
@@ -31,17 +28,43 @@ pub fn open(app: &AppHandle) {
     }
 }
 
-pub fn open_tasks(app: &AppHandle, name: Option<String>) {
-    requested_task(app).replace(TaskRequest { name });
+pub fn open_home(app: &AppHandle) {
+    requested_page(app).replace(HOME.into());
     open(app);
 }
 
-pub fn take_requested_task(app: &AppHandle) -> Option<TaskRequest> {
-    requested_task(app).take()
+pub fn opening_page(app: &AppHandle) -> String {
+    requested_page(app)
+        .take()
+        .or_else(|| std::fs::read_to_string(remembered()).ok())
+        .filter(|page| is_page(page))
+        .unwrap_or_else(|| HOME.into())
 }
 
-fn requested_task(app: &AppHandle) -> MutexGuard<'_, Option<TaskRequest>> {
-    app.state::<RequestedTask>()
+pub fn remember_page(page: &str) -> Result<(), String> {
+    if !is_page(page) {
+        return Err(format!("{page} is not a page"));
+    }
+    let path = remembered();
+    if let Some(folder) = path.parent() {
+        std::fs::create_dir_all(folder).map_err(|error| error.to_string())?;
+    }
+    std::fs::write(path, page).map_err(|error| error.to_string())
+}
+
+pub fn is_page(page: &str) -> bool {
+    let job = page
+        .strip_prefix(JOB_PAGE)
+        .is_some_and(|name| !name.is_empty() && !name.contains('/') && !name.starts_with('.'));
+    page.len() <= LONGEST_PAGE && (job || FIXED_PAGES.contains(&page))
+}
+
+fn remembered() -> PathBuf {
+    wsctl_core::paths::state("settings-page")
+}
+
+fn requested_page(app: &AppHandle) -> MutexGuard<'_, Option<String>> {
+    app.state::<RequestedPage>()
         .inner()
         .0
         .lock()
@@ -60,9 +83,9 @@ fn create(app: &AppHandle) {
     let translucent =
         !NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceTransparency();
     let mut window = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::default())
-        .title("Workstation")
-        .inner_size(780.0, 600.0)
-        .min_inner_size(620.0, 420.0)
+        .title("Workstation Settings")
+        .inner_size(840.0, 640.0)
+        .min_inner_size(700.0, 460.0)
         .center()
         .visible(false)
         .incognito(true)
@@ -84,7 +107,7 @@ fn create(app: &AppHandle) {
 }
 
 pub fn shortcuts(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
-    let quit = MenuItem::with_id(app, QUIT, "Quit Workstation…", true, Some("Cmd+Q"))?;
+    let quit = MenuItem::with_id(app, QUIT, "Quit Workstation", true, Some("Cmd+Q"))?;
     Menu::with_items(
         app,
         &[&Submenu::with_items(
@@ -101,8 +124,8 @@ pub fn shortcuts(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     )
 }
 
-pub fn on_shortcut(id: &str) {
+pub fn on_shortcut(app: &AppHandle, id: &str) {
     if id == QUIT {
-        tray::ask_to_quit();
+        app.exit(0);
     }
 }

@@ -1,18 +1,31 @@
 use std::process::Command;
 
 use tauri::AppHandle;
-use worker::{Config, Places};
+use updates::UpdatesReport;
+use worker::{Config, Places, Run};
 
+use crate::app_inventory::AppInventory;
+use crate::attention::{self, Item};
+use crate::backup_sets::BackupSets;
 use crate::disk_usage::DiskUsage;
+use crate::display_list::Displays;
+use crate::open_tabs::OpenTabs;
+use crate::pending_updates;
+use crate::system_info::SystemInfo;
 use crate::task_rows::{self, TaskRow};
-use crate::window::{self, TaskRequest};
+use crate::window;
 
 const FULL_DISK_ACCESS: &str =
     "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles";
 
 #[tauri::command]
-pub fn requested_task(app: AppHandle) -> Option<TaskRequest> {
-    window::take_requested_task(&app)
+pub fn opening_page(app: AppHandle) -> String {
+    window::opening_page(&app)
+}
+
+#[tauri::command(async)]
+pub fn remember_page(page: String) -> Result<(), String> {
+    window::remember_page(&page)
 }
 
 #[tauri::command]
@@ -23,6 +36,50 @@ pub fn show(app: AppHandle) {
 #[tauri::command(async)]
 pub fn disk_usage() -> DiskUsage {
     DiskUsage::read()
+}
+
+#[tauri::command(async)]
+pub fn action_items() -> Vec<Item> {
+    attention::read(&DiskUsage::read(), task_rows::now())
+}
+
+#[tauri::command(async)]
+pub fn system_info(app: AppHandle) -> SystemInfo {
+    SystemInfo::read(app.package_info().version.to_string())
+}
+
+#[tauri::command(async)]
+pub fn app_inventory() -> AppInventory {
+    AppInventory::read()
+}
+
+#[tauri::command(async)]
+pub fn open_tabs() -> Result<OpenTabs, String> {
+    std::thread::spawn(OpenTabs::read)
+        .join()
+        .map_err(|_| "reading the open tabs failed".to_string())
+}
+
+#[tauri::command(async)]
+pub fn displays() -> Displays {
+    Displays::read()
+}
+
+#[tauri::command(async)]
+pub fn backup_sets() -> BackupSets {
+    BackupSets::read()
+}
+
+#[tauri::command(async)]
+pub fn run_history(name: String) -> Result<Vec<Run>, String> {
+    let places = Places::default();
+    known_task(&places, &name)?;
+    Ok(worker::history(&places, &name))
+}
+
+#[tauri::command(async)]
+pub fn updates_report() -> Option<UpdatesReport> {
+    UpdatesReport::load()
 }
 
 #[tauri::command(async)]
@@ -38,10 +95,7 @@ pub fn run_task(name: String) -> Result<(), String> {
 #[tauri::command(async)]
 pub fn show_log(name: String) -> Result<(), String> {
     let places = Places::default();
-    let config = Config::load(&places.config).map_err(|error| format!("{error:#}"))?;
-    if !config.tasks.contains_key(&name) {
-        return Err(format!("no task named {name}"));
-    }
+    known_task(&places, &name)?;
     launch(
         Command::new("/usr/bin/open")
             .args(["-a", "Console"])
@@ -50,8 +104,25 @@ pub fn show_log(name: String) -> Result<(), String> {
 }
 
 #[tauri::command(async)]
+pub fn open_advisory(url: String) -> Result<(), String> {
+    if !pending_updates::is_advisory_link(&url) {
+        return Err("only advisory links from the updates report can open".into());
+    }
+    launch(Command::new("/usr/bin/open").arg(url))
+}
+
+#[tauri::command(async)]
 pub fn open_full_disk_access() -> Result<(), String> {
     launch(Command::new("/usr/bin/open").arg(FULL_DISK_ACCESS))
+}
+
+fn known_task(places: &Places, name: &str) -> Result<(), String> {
+    let config = Config::load(&places.config).map_err(|error| format!("{error:#}"))?;
+    if config.tasks.contains_key(name) {
+        Ok(())
+    } else {
+        Err(format!("no job named {name}"))
+    }
 }
 
 fn launch(command: &mut Command) -> Result<(), String> {

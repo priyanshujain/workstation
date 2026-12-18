@@ -1,4 +1,4 @@
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use disk::conventions::Recovery;
 use disk::overview::{self, DiskOverview};
@@ -7,34 +7,42 @@ use disk::summary::{self, Line};
 use disk::util::format_size;
 use serde::Serialize;
 
-#[derive(Serialize)]
+use crate::remembered::Remembered;
+
+const KEEP: Duration = Duration::from_secs(60);
+
+static LATEST: Remembered<DiskUsage> = Remembered::for_a_while(KEEP);
+
+#[derive(Serialize, Clone)]
 pub struct DiskUsage {
     pub space: Option<Space>,
     pub measurement: Option<Measurement>,
+    #[serde(skip)]
+    report_written: Option<SystemTime>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 pub struct Space {
     pub used: Amount,
     pub free: Amount,
     pub total: Amount,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 pub struct Measurement {
     pub age: String,
     pub safe: Amount,
     pub kinds: Vec<KindShare>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 pub struct KindShare {
     pub name: String,
     pub size: Amount,
     verdict: &'static str,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 pub struct Amount {
     pub bytes: u64,
     pub text: String,
@@ -51,6 +59,12 @@ impl Amount {
 
 impl DiskUsage {
     pub fn read() -> Self {
+        let written = report_written();
+        LATEST.get_unless(|known| known.report_written != written, Self::measure)
+    }
+
+    fn measure() -> Self {
+        let report_written = report_written();
         let overview = overview::disk_overview();
         let measurement = report::load(SystemTime::now())
             .map(|report| Measurement::new(&report, overview.as_ref()));
@@ -61,6 +75,7 @@ impl DiskUsage {
                 total: Amount::new(overview.total),
             }),
             measurement,
+            report_written,
         }
     }
 }
@@ -87,6 +102,13 @@ impl Measurement {
                 .collect(),
         }
     }
+}
+
+fn report_written() -> Option<SystemTime> {
+    std::fs::metadata(report::cache_path()?)
+        .ok()?
+        .modified()
+        .ok()
 }
 
 fn safe_to_clean(lines: &[Line]) -> u64 {

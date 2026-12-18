@@ -1,7 +1,7 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
-use worker::{Entry, Phase, Places};
+use worker::{Entry, Phase, Places, Task};
 
 const FAILED: &str = "failed";
 
@@ -11,18 +11,25 @@ pub struct TaskRow {
     pub name: String,
     pub title: String,
     pub phase: &'static str,
-    since: Option<u64>,
-    status: String,
+    pub since: Option<u64>,
+    pub status: String,
     message: Option<String>,
     pub needs_full_disk_access: bool,
-    keeps_running: bool,
+    pub keeps_running: bool,
+    pub interval: Option<u64>,
     has_log: bool,
+    schedule: String,
+    command: Vec<String>,
+}
+
+pub fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs())
 }
 
 pub fn read(places: &Places) -> Result<Vec<TaskRow>, impl std::fmt::Display + use<>> {
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_secs());
+    let now = now();
     worker::entries(places).map(|entries| {
         entries
             .into_iter()
@@ -32,16 +39,6 @@ pub fn read(places: &Places) -> Result<Vec<TaskRow>, impl std::fmt::Display + us
 }
 
 impl TaskRow {
-    pub fn problem(&self) -> Option<String> {
-        (self.phase == FAILED).then(|| {
-            if self.needs_full_disk_access {
-                format!("{} needs Full Disk Access", self.title)
-            } else {
-                format!("{} failed", self.title)
-            }
-        })
-    }
-
     fn new(entry: Entry, places: &Places, now: u64) -> Self {
         let (phase, since, status) = match &entry.phase {
             Phase::Waiting => ("waiting", None, "Waiting to run".into()),
@@ -70,14 +67,57 @@ impl TaskRow {
                 .as_ref()
                 .is_some_and(|message| message.contains("Full Disk Access")),
             has_log: places.log(&entry.name).exists(),
+            schedule: schedule(&entry.task),
+            keeps_running: entry.task.keep_running,
+            interval: entry.task.interval,
             name: entry.name,
             title: entry.task.title,
+            command: entry.task.command,
             phase,
             since,
             status,
             message,
-            keeps_running: entry.task.keep_running,
         }
+    }
+
+    pub fn is_failed(&self) -> bool {
+        self.phase == FAILED
+    }
+
+    pub fn is_running(&self) -> bool {
+        self.phase == "running"
+    }
+}
+
+fn schedule(task: &Task) -> String {
+    if task.keep_running {
+        return "Always running".into();
+    }
+    let watched = task
+        .watch
+        .iter()
+        .filter_map(|path| path.file_name())
+        .map(|name| name.to_string_lossy())
+        .collect::<Vec<_>>()
+        .join(", ");
+    match (task.interval, watched.is_empty()) {
+        (Some(seconds), true) => format!("Every {}", every(seconds)),
+        (Some(seconds), false) => format!("Every {} and when {watched} changes", every(seconds)),
+        (None, false) => format!("When {watched} changes"),
+        (None, true) => "Only when asked".into(),
+    }
+}
+
+fn every(seconds: u64) -> String {
+    let (count, unit) = match seconds {
+        0..60 => (seconds, "second"),
+        60..3_600 => (seconds / 60, "minute"),
+        3_600..86_400 => (seconds / 3_600, "hour"),
+        _ => (seconds / 86_400, "day"),
+    };
+    match count {
+        1 => unit.to_string(),
+        _ => format!("{count} {unit}s"),
     }
 }
 

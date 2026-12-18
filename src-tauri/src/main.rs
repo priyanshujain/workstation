@@ -1,9 +1,25 @@
 #[cfg(target_os = "macos")]
+mod app_inventory;
+#[cfg(target_os = "macos")]
+mod attention;
+#[cfg(target_os = "macos")]
+mod backup_sets;
+#[cfg(target_os = "macos")]
 mod commands;
 #[cfg(target_os = "macos")]
 mod disk_usage;
 #[cfg(target_os = "macos")]
+mod display_list;
+#[cfg(target_os = "macos")]
+mod open_tabs;
+#[cfg(target_os = "macos")]
+mod pending_updates;
+#[cfg(target_os = "macos")]
+mod remembered;
+#[cfg(target_os = "macos")]
 mod single_copy;
+#[cfg(target_os = "macos")]
+mod system_info;
 #[cfg(target_os = "macos")]
 mod task_rows;
 #[cfg(target_os = "macos")]
@@ -26,15 +42,30 @@ fn main() {
     };
     let app = tauri::Builder::default()
         .menu(window::shortcuts)
-        .on_menu_event(|_, event| window::on_shortcut(event.id().as_ref()))
-        .manage(window::RequestedTask::default())
+        .on_menu_event(|app, event| window::on_shortcut(app, event.id().as_ref()))
+        .on_window_event(|_, event| {
+            if let tauri::WindowEvent::Focused(true) = event {
+                system_info::SystemInfo::forget();
+            }
+        })
+        .manage(window::RequestedPage::default())
         .invoke_handler(tauri::generate_handler![
-            commands::requested_task,
+            commands::opening_page,
+            commands::remember_page,
             commands::show,
             commands::disk_usage,
+            commands::action_items,
+            commands::system_info,
+            commands::app_inventory,
+            commands::open_tabs,
+            commands::displays,
+            commands::backup_sets,
+            commands::run_history,
+            commands::updates_report,
             commands::task_rows,
             commands::run_task,
             commands::show_log,
+            commands::open_advisory,
             commands::open_full_disk_access,
         ])
         .setup(|app| {
@@ -46,7 +77,8 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("Workstation failed to start");
     let mut background = Some(background);
-    app.run(move |_, event| match event {
+    app.run(move |app, event| match event {
+        tauri::RunEvent::Reopen { .. } => window::open(app),
         tauri::RunEvent::ExitRequested {
             code: None, api, ..
         } => api.prevent_exit(),
