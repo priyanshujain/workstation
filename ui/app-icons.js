@@ -1,4 +1,4 @@
-import { make } from './elements.js'
+import { icon, make } from './elements.js'
 import { appIcon } from './host.js'
 
 const MOST_AT_ONCE = 4
@@ -34,8 +34,11 @@ function dataUrl(path, size) {
 export function appImage(path, points, className = 'app-icon') {
   const holder = make('span', className)
   holder.style.setProperty('--icon', `${points}px`)
-  if (!path) return holder
-  dataUrl(path, points > 16 ? 64 : 32).then((url) => {
+  if (!path) {
+    holder.append(icon('apps'))
+    return holder
+  }
+  dataUrl(path, points > 32 ? 128 : points > 16 ? 64 : 32).then((url) => {
     if (!url) return
     const image = make('img')
     image.alt = ''

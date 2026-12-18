@@ -20,6 +20,7 @@
   --warning: #b25000;
   --bad: #c01c1c;
   --bad-soft: #d92d2d1a;
+  --warning-soft: #b250001a;
   --good-soft: #1b8a3a1f;
   --kind-first: #257de0;
   --kind-second: #f47230;
@@ -53,6 +54,7 @@
     --warning: #ffb340;
     --bad: #ff7d75;
     --bad-soft: #ff696124;
+    --warning-soft: #ffb34024;
     --good-soft: #4cd47124;
     --kind-first: #338ced;
     --kind-second: #e76624;
@@ -211,6 +213,19 @@ h2 .count { font-weight: 400; color: var(--muted); }
 .app-icon { display: grid; place-items: center; flex: none; width: var(--icon); height: var(--icon); border-radius: 22%; background: var(--control); }
 .app-icon.loaded { background: none; }
 .app-icon img { width: 100%; height: 100%; }
+.app-icon svg { width: 58%; height: 58%; color: var(--muted); }
+.row.app.link .chevron { margin-left: 2px; }
+.merge-head.link .chevron { margin-left: auto; }
+.app-hero { gap: 16px; padding: 16px; }
+.app-hero .who strong { font-size: 17px; letter-spacing: -0.01em; }
+.selectable { cursor: text; -webkit-user-select: text; user-select: text; }
+.value.mono { font-size: 11.5px; }
+.label small.warning, .state.warning { color: var(--warning); }
+.type-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.type-chip { padding: 2px 8px; font: 500 11.5px/1.45 ui-monospace, 'SF Mono', Menlo, monospace; color: var(--fg); }
+.type-chip.other, .type-chip.unset { color: var(--warning); background: var(--warning-soft); }
+.type-chip.fixed, .type-chip.unknown { color: var(--muted); }
+.content-type { min-height: 36px; padding: 7px 0; }
 .row.app { justify-content: flex-start; gap: 10px; }
 .row.app .label { flex: 1; }
 .card-stack { display: grid; gap: 10px; margin-top: 10px; }

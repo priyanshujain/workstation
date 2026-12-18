@@ -1,3 +1,4 @@
+import { appDetailPage, appTitle, isAppPage } from './app-detail-page.js'
 import { appsPage } from './apps-page.js'
 import { diskKindPage } from './disk-kind-page.js'
 import { diskPage } from './disk-page.js'
@@ -26,13 +27,14 @@ const sections = new Map()
 const lastRefresh = new Map()
 const refreshing = new Set()
 const links = new Map()
+const scrolls = new Map()
 let trail = []
 let at = -1
 let current = null
 
 const KIND_PAGE = 'disk-'
-const pageTitle = (id) => pages.get(id)?.title ?? allJobs().find((job) => `job-${job.name}` === id)?.title ?? (id.startsWith(KIND_PAGE) ? id.slice(KIND_PAGE.length) : 'Home')
-const sidebarFor = (id) => (id.startsWith(KIND_PAGE) ? 'disk' : id)
+const pageTitle = (id) => pages.get(id)?.title ?? allJobs().find((job) => `job-${job.name}` === id)?.title ?? (id.startsWith(KIND_PAGE) ? id.slice(KIND_PAGE.length) : isAppPage(id) ? appTitle(id) : 'Home')
+const sidebarFor = (id) => (id.startsWith(KIND_PAGE) ? 'disk' : isAppPage(id) ? 'apps' : id)
 
 function link(id, label, glyph, colour) {
   const node = make('button', 'page-link')
@@ -52,6 +54,7 @@ function pageFor(id) {
     pages.set(id, page)
   }
   if (!pages.has(id) && id.startsWith(KIND_PAGE) && id.length > KIND_PAGE.length) pages.set(id, diskKindPage(id.slice(KIND_PAGE.length)))
+  if (!pages.has(id) && isAppPage(id)) pages.set(id, appDetailPage(id, go))
   return pages.get(id) ?? null
 }
 
@@ -80,7 +83,8 @@ async function refresh(page) {
   }
 }
 
-function present(id, remember) {
+function present(id, remember, returning = false) {
+  if (current) scrolls.set(current.id, body.scrollTop)
   const page = pageFor(id) ?? homePage
   current = page
   for (const [pageId, section] of sections) section.hidden = pageId !== page.id
@@ -93,7 +97,7 @@ function present(id, remember) {
   }
   back.disabled = at <= 0
   forward.disabled = at >= trail.length - 1
-  body.scrollTop = 0
+  body.scrollTop = returning ? (scrolls.get(page.id) ?? 0) : 0
   if (remember) rememberPage(page.id).catch(() => {})
   refresh(page)
 }
@@ -109,7 +113,7 @@ function step(by) {
   const next = at + by
   if (next < 0 || next >= trail.length) return
   at = next
-  present(trail[at], true)
+  present(trail[at], true, true)
 }
 
 function matches(node, words) {
