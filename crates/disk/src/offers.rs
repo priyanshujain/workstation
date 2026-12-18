@@ -84,6 +84,10 @@ fn path_tail(target: &Target, count: usize) -> String {
         .into_iter()
         .flat_map(|p| p.components())
         .map(|c| c.as_os_str().to_string_lossy().into_owned())
+        .map(|part| match part.strip_prefix('.') {
+            Some(rest) => format!("dot {rest}"),
+            None => part,
+        })
         .collect();
     let start = parts.len().saturating_sub(count);
     slug(&parts[start..].join(" "))
