@@ -9,7 +9,8 @@ export const SOURCES = [
   ['nix-darwin', 'nix-darwin', null],
   ['cask', 'Homebrew Casks', null],
   ['app-store', 'Mac App Store', 'Declared through an App Store check.'],
-  ['check', 'Declared Checks', null],
+  ['xcodes', 'xcodes', "Pinned Xcode from Apple's developer downloads."],
+  ['check', 'Declared by a Check', 'A check in the configuration confirms it is installed.'],
   ['built-in', 'Built In', 'Part of macOS.'],
 ]
 

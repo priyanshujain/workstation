@@ -11,6 +11,7 @@ use crate::merged_settings::{self, Declared, MergedSettings};
 
 const ACTIVATION: &str = "/run/current-system/activate";
 const APP_STORE_CHECK: &str = "app-store-";
+const XCODE_BUNDLE_ID: &str = "com.apple.dt.Xcode";
 const HOME_ACTIVATION_ENTRY: &str = "_iNote \"Activating %s\" \"";
 const SCRIPT_LIMIT: u64 = 1 << 20;
 const HOME_SPELLINGS: [&str; 3] = ["$HOME/", "${HOME}/", "~/"];
@@ -33,6 +34,11 @@ struct InstalledApp {
     bundle_id: Option<String>,
     source: &'static str,
     detail: Option<String>,
+}
+
+#[derive(Deserialize, Default)]
+struct XcodeConfig {
+    version: String,
 }
 
 #[derive(Serialize)]
@@ -83,10 +89,11 @@ impl AppInventory {
         };
         let rules: DefaultAppRules = config("default-apps.json", &mut problems);
         let merges: BTreeMap<String, Declared> = config("merges.json", &mut problems);
+        let xcode: XcodeConfig = config("xcode.json", &mut problems);
         Self {
             apps: bundles
                 .iter()
-                .map(|app| describe(app, &casks, &activation, &checks))
+                .map(|app| describe(app, &casks, &activation, &checks, &xcode))
                 .collect(),
             default_apps: default_apps(&rules, &app_of),
             replaced: rules
@@ -135,6 +142,7 @@ fn describe(
     casks: &[Cask],
     activation: &HomeActivation,
     checks: &BTreeMap<String, String>,
+    xcode: &XcodeConfig,
 ) -> InstalledApp {
     let folder = app
         .path
@@ -155,6 +163,15 @@ fn describe(
         (source, Some(format!("Homebrew cask {}", cask.token)))
     } else if let Some(step) = activation.step_naming(app) {
         ("home-activation", Some(format!("Activation {}", step.name)))
+    } else if !xcode.version.is_empty() && app.bundle_id.as_deref() == Some(XCODE_BUNDLE_ID) {
+        if app.path.join("Contents/_MASReceipt").exists() {
+            (
+                "undeclared",
+                Some("Installed from the App Store, apply replaces it with xcodes".into()),
+            )
+        } else {
+            ("xcodes", Some(format!("xcodes {}", xcode.version)))
+        }
     } else if checks.contains_key(&format!("{APP_STORE_CHECK}{}", app.name)) {
         ("app-store", None)
     } else if checks.contains_key(&slug) {
