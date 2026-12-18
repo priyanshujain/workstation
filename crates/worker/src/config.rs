@@ -14,6 +14,8 @@ pub struct Config {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Task {
     pub title: String,
+    #[serde(default)]
+    pub description: Option<String>,
     pub command: Vec<String>,
     #[serde(default)]
     pub environment: BTreeMap<String, String>,

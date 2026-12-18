@@ -77,6 +77,7 @@ mod tests {
     fn task(interval: Option<u64>, keep_running: bool) -> Task {
         Task {
             title: "t".into(),
+            description: None,
             command: vec!["true".into()],
             environment: Default::default(),
             interval,
