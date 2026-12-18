@@ -390,7 +390,7 @@ fn holds_repository(path: &Path) -> bool {
         .map(|entry| entry.path());
     std::iter::once(path.to_path_buf())
         .chain(children)
-        .any(|dir| dir.join(".git").exists())
+        .any(|dir| is_repository_marker(&dir.join(".git")))
 }
 
 fn tracked_files_refusal(dir: &Path) -> Option<&'static str> {
@@ -414,6 +414,11 @@ fn tracked_files_refusal(dir: &Path) -> Option<&'static str> {
         true => None,
         false => unchecked,
     }
+}
+
+fn is_repository_marker(git: &Path) -> bool {
+    git.metadata()
+        .is_ok_and(|meta| !meta.is_file() || meta.len() > 0)
 }
 
 // `rm -rf` instead of fs::remove_* because BSD/macOS `rm -f` chmods read-only
