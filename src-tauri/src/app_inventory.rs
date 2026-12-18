@@ -10,6 +10,9 @@ use crate::merged_settings::{self, Declared, MergedSettings};
 
 const ACTIVATION: &str = "/run/current-system/activate";
 const APP_STORE_CHECK: &str = "app-store-";
+const HOME_ACTIVATION_ENTRY: &str = "_iNote \"Activating %s\" \"";
+const SCRIPT_LIMIT: u64 = 1 << 20;
+const HOME_SPELLINGS: [&str; 3] = ["$HOME/", "${HOME}/", "~/"];
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -51,6 +54,17 @@ struct DefaultAppRules {
     replace: BTreeMap<String, String>,
 }
 
+struct ActivationStep {
+    name: String,
+    text: String,
+}
+
+#[derive(Default)]
+struct HomeActivation {
+    home: Option<PathBuf>,
+    steps: Vec<ActivationStep>,
+}
+
 struct Cask {
     token: String,
     declared: bool,
@@ -62,6 +76,7 @@ impl AppInventory {
         let mut problems = Vec::new();
         let checks: BTreeMap<String, String> = config("checks.json", &mut problems);
         let casks = casks();
+        let activation = HomeActivation::read(&mut problems);
         let bundles = installed();
         let names: BTreeMap<String, String> = bundles
             .iter()
@@ -78,7 +93,7 @@ impl AppInventory {
         Self {
             apps: bundles
                 .iter()
-                .map(|app| describe(app, &casks, &checks))
+                .map(|app| describe(app, &casks, &activation, &checks))
                 .collect(),
             default_apps: default_apps(&rules, &name_of),
             replaced: rules
@@ -122,7 +137,12 @@ fn installed() -> Vec<AppBundle> {
     found
 }
 
-fn describe(app: &AppBundle, casks: &[Cask], checks: &BTreeMap<String, String>) -> InstalledApp {
+fn describe(
+    app: &AppBundle,
+    casks: &[Cask],
+    activation: &HomeActivation,
+    checks: &BTreeMap<String, String>,
+) -> InstalledApp {
     let folder = app
         .path
         .parent()
@@ -140,6 +160,8 @@ fn describe(app: &AppBundle, casks: &[Cask], checks: &BTreeMap<String, String>) 
     } else if let Some(cask) = cask {
         let source = if cask.declared { "cask" } else { "undeclared" };
         (source, Some(format!("Homebrew cask {}", cask.token)))
+    } else if let Some(step) = activation.step_naming(app) {
+        ("home-activation", Some(format!("Activation {}", step.name)))
     } else if checks.contains_key(&format!("{APP_STORE_CHECK}{}", app.name)) {
         ("app-store", None)
     } else if checks.contains_key(&slug) {
@@ -160,6 +182,94 @@ fn describe(app: &AppBundle, casks: &[Cask], checks: &BTreeMap<String, String>) 
         source,
         detail,
     }
+}
+
+impl HomeActivation {
+    fn read(problems: &mut Vec<String>) -> Self {
+        let Some(activate) = home_generation().map(|generation| generation.join("activate")) else {
+            return Self::default();
+        };
+        let Ok(script) = std::fs::read_to_string(&activate) else {
+            return Self::default();
+        };
+        let steps: Vec<ActivationStep> = script
+            .split(HOME_ACTIVATION_ENTRY)
+            .skip(1)
+            .filter_map(|section| {
+                let (name, body) = section.split_once('"')?;
+                let scripts: String = store_paths(body).filter_map(read_script).collect();
+                Some(ActivationStep {
+                    name: name.to_string(),
+                    text: format!("{body}{scripts}"),
+                })
+            })
+            .collect();
+        if steps.is_empty() {
+            problems.push(format!(
+                "{} has no activation steps Workstation can read",
+                activate.display()
+            ));
+        }
+        Self {
+            home: dirs::home_dir(),
+            steps,
+        }
+    }
+
+    fn step_naming(&self, app: &AppBundle) -> Option<&ActivationStep> {
+        let mut forms = vec![app.path.to_string_lossy().into_owned()];
+        if let Some(relative) = self
+            .home
+            .as_ref()
+            .and_then(|home| app.path.strip_prefix(home).ok())
+        {
+            forms.extend(HOME_SPELLINGS.map(|home| format!("{home}{}", relative.display())));
+        }
+        self.steps
+            .iter()
+            .find(|step| forms.iter().any(|form| names_path(&step.text, form)))
+    }
+}
+
+fn names_path(text: &str, path: &str) -> bool {
+    text.match_indices(path).any(|(at, _)| {
+        text[at + path.len()..]
+            .chars()
+            .next()
+            .is_none_or(|next| !(next.is_alphanumeric() || matches!(next, '.' | '-' | '_')))
+    })
+}
+
+fn home_generation() -> Option<PathBuf> {
+    let state = wsctl_core::paths::state_home();
+    let per_user = std::env::var_os("USER")
+        .filter(|user| !user.is_empty())
+        .map(|user| {
+            PathBuf::from("/nix/var/nix/profiles/per-user")
+                .join(user)
+                .join("home-manager")
+        });
+    [
+        Some(state.join("home-manager/gcroots/current-home")),
+        Some(state.join("nix/profiles/home-manager")),
+        per_user,
+    ]
+    .into_iter()
+    .flatten()
+    .find(|path| path.exists())
+}
+
+fn store_paths(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| c == '\'' || c == '"' || c.is_whitespace())
+        .filter(|word| word.starts_with("/nix/store/") && word.matches('/').count() == 3)
+}
+
+fn read_script(path: &str) -> Option<String> {
+    let metadata = std::fs::metadata(path).ok()?;
+    if !metadata.is_file() || metadata.len() > SCRIPT_LIMIT {
+        return None;
+    }
+    std::fs::read_to_string(path).ok()
 }
 
 fn claims(cask: &Cask, app: &AppBundle) -> bool {

@@ -5,6 +5,7 @@ import { appInventory } from './host.js'
 const SOURCES = [
   ['undeclared', 'Not Declared', 'Not in the configuration. Declare them or remove them.'],
   ['home-manager', 'Home Manager', null],
+  ['home-activation', 'Home Manager Activation', 'Named by a Home Manager activation step.'],
   ['nix-darwin', 'nix-darwin', null],
   ['cask', 'Homebrew Casks', null],
   ['app-store', 'Mac App Store', 'Declared through an App Store check.'],
