@@ -2,13 +2,13 @@
   description = "wsctl: one declarative manager for a developer's whole machine";
 
   inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
     system-manager = {
-      url = "github:numtide/system-manager/release-26.05";
+      url = "github:numtide/system-manager/release-26.11";
       inputs.nixpkgs.follows = "nixpkgs";
     };
     nix-darwin = {
-      url = "github:nix-darwin/nix-darwin/nix-darwin-26.05";
+      url = "github:nix-darwin/nix-darwin/nix-darwin-26.11";
       inputs.nixpkgs.follows = "nixpkgs";
     };
   };
@@ -24,7 +24,7 @@
           wsctl = pkgs.callPackage ./nix/package.nix {
             src = self;
             switcher =
-              if pkgs.stdenv.isDarwin
+              if pkgs.stdenv.hostPlatform.isDarwin
               then nix-darwin.packages.${pkgs.stdenv.hostPlatform.system}.darwin-rebuild
               else system-manager.packages.${pkgs.stdenv.hostPlatform.system}.default;
           };
@@ -34,9 +34,9 @@
           default = wsctl;
           clipboard = pkgs.callPackage ./nix/clipboard.nix { };
           remote-docker = pkgs.callPackage ./nix/remote-docker.nix { };
-        } // nixpkgs.lib.optionalAttrs pkgs.stdenv.isDarwin {
+        } // nixpkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isDarwin {
           workstation-app = pkgs.callPackage ./nix/app.nix { src = self; inherit wsctl; };
-        } // nixpkgs.lib.optionalAttrs pkgs.stdenv.isLinux {
+        } // nixpkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
           share-relay-image = pkgs.dockerTools.buildLayeredImage {
             name = "share-relay";
             contents = [ pkgs.cacert ];
