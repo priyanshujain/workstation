@@ -3,6 +3,11 @@ let
   pinentry = if stdenv.hostPlatform.isDarwin then pinentry_mac else pinentry-qt;
   vulnixRuntimeOnly = vulnix.overrideAttrs (old: {
     doInstallCheck = false;
+    postPatch = (old.postPatch or "") + ''
+      substituteInPlace src/vulnix/derivation.py --replace-fail \
+        'patches or envVars.get("patches", "")' \
+        'patches or envVars.get("patches") or " ".join(map(str, json.loads(envVars.get("__json", "{}")).get("patches") or []))'
+    '';
     postFixup = (old.postFixup or "") + ''
       rm $out/nix-support/propagated-build-inputs
     '';
