@@ -2,7 +2,7 @@ use std::cmp::Ordering;
 
 use anyhow::Result;
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::{Finding, compare_versions, severity};
 
@@ -42,6 +42,7 @@ struct Range {
 struct Event {
     introduced: Option<String>,
     fixed: Option<String>,
+    last_affected: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -51,26 +52,93 @@ struct Specific {
 }
 
 pub fn query(ecosystem: &str, name: &str, version: &str) -> Result<Vec<Finding>> {
+    let request =
+        json!({ "package": { "name": name, "ecosystem": ecosystem }, "version": version });
+    Ok(fetch(request)?
+        .into_iter()
+        .map(|vulnerability| finding(vulnerability, version))
+        .collect())
+}
+
+pub fn java(version: &str) -> Result<Vec<Finding>> {
+    let request = json!({ "package": { "name": "java", "ecosystem": "Bitnami" } });
+    let version = java_version(version);
+    Ok(fetch(request)?
+        .into_iter()
+        .map(with_java_versions)
+        .filter(|vulnerability| is_affected(vulnerability, &version))
+        .map(|vulnerability| finding(vulnerability, &version))
+        .collect())
+}
+
+fn fetch(mut request: Value) -> Result<Vec<Vulnerability>> {
     let mut found = Vec::new();
-    let mut page: Option<String> = None;
     loop {
-        let mut body =
-            json!({ "package": { "name": name, "ecosystem": ecosystem }, "version": version });
-        if let Some(token) = &page {
-            body["page_token"] = json!(token);
-        }
-        let response: Response = serde_json::from_value(super::post(QUERY, &body)?)?;
-        found.extend(
-            response
-                .vulns
-                .into_iter()
-                .map(|vulnerability| finding(vulnerability, version)),
-        );
+        let response: Response = serde_json::from_value(super::post(QUERY, &request)?)?;
+        found.extend(response.vulns);
         match response.next_page_token.filter(|token| !token.is_empty()) {
-            Some(token) => page = Some(token),
+            Some(token) => request["page_token"] = json!(token),
             None => return Ok(found),
         }
     }
+}
+
+fn java_version(version: &str) -> String {
+    let dotted = version.replace(['-', '_'], ".");
+    match dotted.strip_prefix("1.8.0.") {
+        Some(update) => format!("8.0.{update}"),
+        None => dotted,
+    }
+}
+
+fn with_java_versions(mut vulnerability: Vulnerability) -> Vulnerability {
+    let events = vulnerability
+        .affected
+        .iter_mut()
+        .flat_map(|affected| &mut affected.ranges)
+        .flat_map(|range| &mut range.events);
+    for event in events {
+        for version in [
+            &mut event.introduced,
+            &mut event.fixed,
+            &mut event.last_affected,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            *version = java_version(version);
+        }
+    }
+    vulnerability
+}
+
+fn is_affected(vulnerability: &Vulnerability, version: &str) -> bool {
+    vulnerability
+        .affected
+        .iter()
+        .flat_map(|affected| &affected.ranges)
+        .any(|range| in_range(&range.events, version))
+}
+
+fn in_range(events: &[Event], version: &str) -> bool {
+    let mut inside = false;
+    for event in events {
+        if let Some(introduced) = &event.introduced {
+            inside = compare_versions(version, introduced) != Ordering::Less;
+        }
+        let ended = match (&event.fixed, &event.last_affected) {
+            (Some(fixed), _) => Some(compare_versions(version, fixed) == Ordering::Less),
+            (_, Some(last)) => Some(compare_versions(version, last) != Ordering::Greater),
+            _ => None,
+        };
+        if let Some(before_end) = ended {
+            if inside && before_end {
+                return true;
+            }
+            inside = false;
+        }
+    }
+    inside
 }
 
 fn finding(vulnerability: Vulnerability, version: &str) -> Finding {
