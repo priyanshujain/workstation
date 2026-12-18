@@ -1,0 +1,237 @@
+mod inventory;
+mod node;
+mod nvd;
+mod osv;
+
+use std::cmp::Ordering;
+use std::process::Command;
+use std::time::Duration;
+
+use anyhow::{Context, Result, bail};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use updates::Advisory;
+
+use super::deadline;
+pub use inventory::login_path;
+use inventory::{Installed, Product};
+
+const CURL_LIMIT: Duration = Duration::from_secs(90);
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Finding {
+    ids: Vec<String>,
+    severity: Option<String>,
+    fixed: Option<String>,
+    url: String,
+}
+
+pub fn check() -> Result<(Vec<Advisory>, Vec<String>)> {
+    let (installed, mut skipped) = inventory::find();
+    let mut sources = Sources::default();
+    let mut advisories = Vec::new();
+    let mut failed = 0;
+    for item in &installed {
+        match sources.findings(item) {
+            Ok(findings) => advisories.extend(advisory(item, findings)),
+            Err(error) => {
+                failed += 1;
+                skipped.push(format!("{} {}: {error:#}", item.name(), item.version));
+            }
+        }
+    }
+    if failed > 0 && failed == installed.len() {
+        bail!("{}", skipped.join("; "));
+    }
+    Ok((advisories, skipped))
+}
+
+#[derive(Default)]
+struct Sources {
+    node: Option<node::Index>,
+    nvd: nvd::Client,
+}
+
+impl Sources {
+    fn findings(&mut self, item: &Installed) -> Result<Vec<Finding>> {
+        let version = &item.version;
+        match &item.product {
+            Product::Node => {
+                if self.node.is_none() {
+                    self.node = Some(node::Index::fetch()?);
+                }
+                Ok(self
+                    .node
+                    .as_ref()
+                    .map_or_else(Vec::new, |index| index.findings(version)))
+            }
+            Product::Go => {
+                let mut found = osv::query("Go", "stdlib", version)?;
+                found.extend(osv::query("Go", "toolchain", version)?);
+                Ok(found)
+            }
+            Product::Python => osv::query("Bitnami", "python", version),
+            Product::Ruby => osv::query("Bitnami", "ruby", version),
+            Product::Java => osv::query("Bitnami", "java", version),
+            Product::Rust => self.nvd.findings("rust-lang", "rust", version),
+        }
+    }
+}
+
+fn advisory(item: &Installed, findings: Vec<Finding>) -> Option<Advisory> {
+    let worst = findings
+        .iter()
+        .max_by_key(|finding| severity_rank(finding.severity.as_deref()))?;
+    let mut ids: Vec<String> = findings.iter().flat_map(|f| f.ids.clone()).collect();
+    ids.sort();
+    ids.dedup();
+    Some(Advisory {
+        name: item.name(),
+        installed: item.version.clone(),
+        ids,
+        severity: worst.severity.clone(),
+        fixed: update_to(
+            &item.version,
+            findings.iter().filter_map(|f| f.fixed.as_deref()),
+        ),
+        url: worst.url.clone(),
+    })
+}
+
+fn update_to<'a>(installed: &str, fixes: impl Iterator<Item = &'a str>) -> Option<String> {
+    let newer: Vec<&str> = fixes
+        .filter(|fix| compare_versions(fix, installed) == Ordering::Greater)
+        .collect();
+    let on_line = |depth: usize| -> Option<&str> {
+        let line = release_line(installed, depth);
+        newer
+            .iter()
+            .copied()
+            .filter(|fix| release_line(fix, depth) == line)
+            .max_by(|a, b| compare_versions(a, b))
+    };
+    on_line(2)
+        .or_else(|| on_line(1))
+        .or_else(|| newer.iter().copied().min_by(|a, b| compare_versions(a, b)))
+        .map(String::from)
+}
+
+fn release_line(version: &str, depth: usize) -> Vec<&str> {
+    version.split('.').take(depth).collect()
+}
+
+fn severity_rank(severity: Option<&str>) -> u8 {
+    match severity {
+        Some("critical") => 4,
+        Some("high") => 3,
+        Some("medium" | "moderate") => 2,
+        Some("low") => 1,
+        _ => 0,
+    }
+}
+
+fn severity(label: &str) -> Option<String> {
+    let label = label.to_lowercase();
+    (severity_rank(Some(&label)) > 0).then_some(label)
+}
+
+pub fn compare_versions(a: &str, b: &str) -> Ordering {
+    let (a_release, a_pre) = split_prerelease(a);
+    let (b_release, b_pre) = split_prerelease(b);
+    compare_parts(a_release, b_release).then_with(|| match (a_pre, b_pre) {
+        (None, None) => Ordering::Equal,
+        (None, Some(_)) => Ordering::Greater,
+        (Some(_), None) => Ordering::Less,
+        (Some(a), Some(b)) => compare_parts(a, b),
+    })
+}
+
+fn split_prerelease(version: &str) -> (&str, Option<&str>) {
+    match version.split_once('-') {
+        Some((release, pre)) => (release, Some(pre)),
+        None => (version, None),
+    }
+}
+
+fn compare_parts(a: &str, b: &str) -> Ordering {
+    let parts = |text: &str| -> Vec<String> {
+        text.split(|c: char| !c.is_ascii_alphanumeric())
+            .filter(|part| !part.is_empty())
+            .map(String::from)
+            .collect()
+    };
+    let (a, b) = (parts(a), parts(b));
+    for (x, y) in a.iter().zip(&b) {
+        let order = match (x.parse::<u64>(), y.parse::<u64>()) {
+            (Ok(x), Ok(y)) => x.cmp(&y),
+            _ => x.cmp(y),
+        };
+        if order != Ordering::Equal {
+            return order;
+        }
+    }
+    a.len().cmp(&b.len())
+}
+
+fn get(url: &str) -> Result<Value> {
+    curl(&[url])
+}
+
+fn post(url: &str, body: &Value) -> Result<Value> {
+    let body = serde_json::to_string(body)?;
+    curl(&[
+        "--header",
+        "Content-Type: application/json",
+        "--data-binary",
+        &body,
+        url,
+    ])
+}
+
+fn curl(args: &[&str]) -> Result<Value> {
+    let mut command = Command::new("curl");
+    command
+        .args(["--disable", "--proto", "=https", "--proto-redir", "=https"])
+        .args(["--fail", "--silent", "--show-error", "--location"])
+        .args(["--max-time", "60"])
+        .args(args);
+    let out = deadline::run(&mut command, CURL_LIMIT)?;
+    let url = args.last().copied().unwrap_or_default();
+    if !out.status.success() {
+        bail!("{url}: {}", String::from_utf8_lossy(&out.stderr).trim());
+    }
+    serde_json::from_slice(&out.stdout).with_context(|| format!("{url} sent no JSON"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn versions_compare_by_number_not_by_text() {
+        assert_eq!(compare_versions("1.100.0", "1.99.1"), Ordering::Greater);
+        assert_eq!(compare_versions("26.08.2", "26.8.2"), Ordering::Equal);
+        assert_eq!(compare_versions("3.13", "3.13.1"), Ordering::Less);
+        assert_eq!(compare_versions("1.2.0-rc1", "1.2.0"), Ordering::Less);
+        assert_eq!(compare_versions("1.2.0-rc1", "1.1.9"), Ordering::Greater);
+        assert_eq!(compare_versions("1.22.0-0", "1.22.0"), Ordering::Less);
+        assert_eq!(compare_versions("1.22.0-0", "1.21.13"), Ordering::Greater);
+    }
+
+    #[test]
+    fn the_fix_stays_on_the_installed_release_line() {
+        let fixes = ["3.16.0", "3.13.16", "3.13.18", "3.14.8"];
+        assert_eq!(
+            update_to("3.13.15", fixes.into_iter()).as_deref(),
+            Some("3.13.18")
+        );
+        assert_eq!(
+            update_to("24.21.0", ["24.22.1", "26.12.1"].into_iter()).as_deref(),
+            Some("24.22.1")
+        );
+        assert_eq!(
+            update_to("21.0.11", ["27.0.1", "25.0.5"].into_iter()).as_deref(),
+            Some("25.0.5")
+        );
+    }
+}
