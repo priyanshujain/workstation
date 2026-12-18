@@ -10,6 +10,7 @@ use anyhow::{Context, Result};
 use crate::Places;
 use crate::child;
 use crate::config::{Config, Task};
+use crate::history::{self, Run};
 use crate::schedule::{self, Watch};
 use crate::status::Status;
 
@@ -112,6 +113,7 @@ impl Worker<'_> {
             if !config.tasks.contains_key(&name) {
                 let _ = std::fs::remove_file(self.places.status(&name));
                 let _ = std::fs::remove_file(self.places.log(&name));
+                let _ = std::fs::remove_file(self.places.history(&name));
             }
         }
         for (name, task) in config.tasks {
@@ -124,6 +126,7 @@ impl Worker<'_> {
                 status.finished = Some(now());
                 status.success = Some(false);
                 status.message = Some("Workstation stopped while this ran".into());
+                record(self.places, &name, &status);
             }
             if task.keep_running {
                 status = Status::default();
@@ -182,6 +185,7 @@ impl Slot {
                 self.status.finished = Some(now);
                 self.status.success = Some(false);
                 self.status.message = Some(format!("{error:#}"));
+                record(places, name, &self.status);
             }
         }
         self.save(places, name);
@@ -211,6 +215,7 @@ impl Slot {
         self.status.success = Some(success);
         self.status.message = (!success)
             .then(|| child::last_line(&places.log(name)).unwrap_or_else(|| exit.to_string()));
+        record(places, name, &self.status);
         self.save(places, name);
     }
 
@@ -218,6 +223,10 @@ impl Slot {
         self.collect(places, name, now());
         if let Some(mut running) = self.child.take() {
             child::stop(&mut running);
+            self.status.finished = Some(now());
+            self.status.success = Some(true);
+            self.status.message = Some("Stopped by Workstation".into());
+            record(places, name, &self.status);
             self.status = Status::default();
             self.save(places, name);
         }
@@ -227,6 +236,23 @@ impl Slot {
         if let Err(error) = self.status.save(&places.status(name)) {
             tracing::error!("{error:#}");
         }
+    }
+}
+
+fn record(places: &Places, name: &str, status: &Status) {
+    let (Some(started), Some(finished), Some(success)) =
+        (status.started, status.finished, status.success)
+    else {
+        return;
+    };
+    let run = Run {
+        started,
+        finished,
+        success,
+        message: status.message.clone(),
+    };
+    if let Err(error) = history::record(&places.history(name), run) {
+        tracing::error!("{error:#}");
     }
 }
 

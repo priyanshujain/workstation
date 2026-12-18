@@ -1,10 +1,12 @@
 mod child;
 mod config;
+mod history;
 mod runner;
 mod schedule;
 mod status;
 
 pub use config::{Config, Task};
+pub use history::{Run, history};
 pub use runner::{Stop, run, run_until_signalled};
 pub use status::{Entry, Phase, entries, request, span};
 
@@ -34,6 +36,10 @@ impl Places {
 
     fn status(&self, name: &str) -> PathBuf {
         self.state.join(format!("{name}.json"))
+    }
+
+    fn history(&self, name: &str) -> PathBuf {
+        self.state.join(format!("{name}.history.jsonl"))
     }
 
     fn request(&self, name: &str) -> PathBuf {

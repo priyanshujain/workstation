@@ -159,12 +159,19 @@ fn a_new_declaration_restarts_only_what_changed() {
         machine
             .declare(json!({ "kept": service(&kept, "one"), "changed": service(&changed, "two") }));
         eventually("changed restarted", || lines(&changed) == ["one", "two"]);
+        let halted = worker::history(&machine.places, "changed");
+        assert_eq!(halted.len(), 1);
+        assert!(
+            halted[0].success,
+            "a run Workstation stopped is not a failure"
+        );
         assert_eq!(lines(&kept), ["one"]);
 
         machine.declare(json!({ "kept": service(&kept, "one") }));
         eventually("removed task leaves nothing", || {
             !machine.file("state/changed.json").exists()
                 && !machine.file("logs/changed.log").exists()
+                && !machine.file("state/changed.history.jsonl").exists()
         });
     });
 }
