@@ -29,7 +29,7 @@ impl Echo {
             }
         }
         let pending = String::from_utf8_lossy(&self.line);
-        if pending.ends_with(": ") || pending.ends_with("? ") {
+        if looks_like_prompt(&pending) {
             write!(stdout, "{pending}")?;
             self.line.clear();
         }
@@ -54,6 +54,12 @@ impl Echo {
         }
         writeln!(stdout, "{text}")
     }
+}
+
+pub fn looks_like_prompt(text: &str) -> bool {
+    text.ends_with(": ")
+        || text.ends_with("? ")
+        || (text.ends_with(':') && text.contains("digit code"))
 }
 
 fn progress_percent(text: &str) -> Option<f32> {

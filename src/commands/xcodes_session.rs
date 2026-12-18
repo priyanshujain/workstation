@@ -9,14 +9,27 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail};
 use wsctl_core::pinentry;
 
-use super::xcodes_progress::Echo;
+use super::xcodes_progress::{Echo, looks_like_prompt};
 
 const POLL_MILLISECONDS: i32 = 1000;
 const UNKNOWN_PROMPT_LIMIT: Duration = Duration::from_secs(120);
 const RECENT_LIMIT: usize = 4000;
 const PROMPT_TAIL: usize = 400;
 const CODE_PROMPTS: [&str; 2] = ["digit code", "Select a trusted phone number"];
-const REJECTED_PASSWORD: [&str; 2] = ["Apple ID Password", "Try entering your password again"];
+const STOPPING_OUTPUT: [(&str, &str); 3] = [
+    (
+        "Apple ID Password",
+        "xcodes rejected the Apple ID password from rbw: fix the rbw entry",
+    ),
+    (
+        "Try entering your password again",
+        "xcodes rejected the Apple ID password from rbw: fix the rbw entry",
+    ),
+    (
+        "Paste the URL here",
+        "this Apple ID signs in through a browser, which xcodes cannot do without a terminal",
+    ),
+];
 
 struct Terminal {
     master: OwnedFd,
@@ -103,11 +116,7 @@ fn stop(child: &mut Child, message: &str) -> Result<()> {
 }
 
 fn asks_for_code(text: &str) -> bool {
-    text.ends_with(": ") && CODE_PROMPTS.iter().any(|prompt| text.contains(prompt))
-}
-
-fn waits_for_input(text: &str) -> bool {
-    text.ends_with(": ") || text.ends_with("? ")
+    looks_like_prompt(text) && CODE_PROMPTS.iter().any(|prompt| text.contains(prompt))
 }
 
 pub fn run(command: Command, pinentry_program: &Path) -> Result<()> {
@@ -127,7 +136,7 @@ pub fn run(command: Command, pinentry_program: &Path) -> Result<()> {
         };
         if !ready {
             let text = String::from_utf8_lossy(&recent);
-            if waits_for_input(&text) && quiet_since.elapsed() >= UNKNOWN_PROMPT_LIMIT {
+            if looks_like_prompt(&text) && quiet_since.elapsed() >= UNKNOWN_PROMPT_LIMIT {
                 return stop(&mut child, "xcodes waited on a prompt wsctl does not know");
             }
             continue;
@@ -148,11 +157,11 @@ pub fn run(command: Command, pinentry_program: &Path) -> Result<()> {
             recent.drain(..recent.len() - RECENT_LIMIT);
         }
         let text = String::from_utf8_lossy(&recent).into_owned();
-        if REJECTED_PASSWORD.iter().any(|prompt| text.contains(prompt)) {
-            return stop(
-                &mut child,
-                "xcodes rejected the Apple ID password from rbw: fix the rbw entry",
-            );
+        if let Some((_, message)) = STOPPING_OUTPUT
+            .iter()
+            .find(|(needle, _)| text.contains(needle))
+        {
+            return stop(&mut child, message);
         }
         if !asks_for_code(&text) {
             continue;
