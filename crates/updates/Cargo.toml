@@ -1,0 +1,13 @@
+[package]
+name = "updates"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "The report of what needs updating and which packages have known vulnerabilities"
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+wsctl-core.workspace = true

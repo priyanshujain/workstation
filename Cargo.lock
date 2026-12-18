@@ -5027,6 +5027,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8ecb6da28b8a351d773b68d5825ac39017e680750f980f3a1a85cd8dd28a47c1"
 
 [[package]]
+name = "updates"
+version = "0.1.2"
+dependencies = [
+ "anyhow",
+ "serde",
+ "serde_json",
+ "wsctl-core",
+]
+
+[[package]]
 name = "url"
 version = "2.5.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5910,16 +5920,25 @@ dependencies = [
 name = "workstation-app"
 version = "0.1.2"
 dependencies = [
+ "agents",
+ "anyhow",
+ "apps",
+ "backup",
  "dirs 6.0.0",
  "disk",
+ "display",
  "libc",
  "objc2",
  "objc2-app-kit",
  "objc2-foundation",
  "serde",
+ "serde_json",
+ "tabs",
  "tauri",
  "tauri-build",
+ "updates",
  "worker",
+ "wsctl-core",
 ]
 
 [[package]]
@@ -5987,6 +6006,7 @@ dependencies = [
  "libc",
  "packages",
  "plist",
+ "semver",
  "serde",
  "serde_json",
  "share-engine",
@@ -5997,6 +6017,7 @@ dependencies = [
  "time",
  "tracing",
  "tracing-subscriber",
+ "updates",
  "worker",
  "wsctl-core",
 ]

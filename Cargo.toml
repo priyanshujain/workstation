@@ -9,6 +9,7 @@ members = [
     "crates/apps",
     "crates/agents",
     "crates/worker",
+    "crates/updates",
     "crates/backup",
     "crates/tabs",
     "crates/share-protocol",
@@ -50,6 +51,7 @@ display = { path = "crates/display" }
 apps = { path = "crates/apps" }
 agents = { path = "crates/agents" }
 worker = { path = "crates/worker" }
+updates = { path = "crates/updates" }
 backup = { path = "crates/backup" }
 tabs = { path = "crates/tabs" }
 share-protocol = { path = "crates/share-protocol" }
@@ -77,6 +79,7 @@ wsctl-core.workspace = true
 apps.workspace = true
 agents.workspace = true
 worker.workspace = true
+updates.workspace = true
 backup.workspace = true
 tabs.workspace = true
 disk.workspace = true
@@ -94,6 +97,7 @@ serde_json.workspace = true
 dirs.workspace = true
 time.workspace = true
 libc = "0.2"
+semver = "1"
 
 [dev-dependencies]
 tempfile = "3"
