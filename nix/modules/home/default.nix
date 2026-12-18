@@ -5,6 +5,7 @@ let
   cfg = config.services.workstation;
   inherit (pkgs.stdenv) isDarwin isLinux;
   packages = self.packages.${pkgs.stdenv.hostPlatform.system};
+  toml = pkgs.formats.toml { };
   app = "${config.home.homeDirectory}/Applications/Workstation.app/Contents/MacOS";
   installedInApp = isDarwin && cfg.app.enable;
   wsctl = if installedInApp then "${app}/wsctl" else lib.getExe cfg.package;
@@ -283,6 +284,18 @@ in
       description = "ssh host whose Docker engine answers on this Mac as if it were local.";
     };
 
+    updates.vulnixWhitelist = lib.mkOption {
+      type = toml.type;
+      default = { };
+      description = "vulnix whitelist for the Updates task: each section names a package, optionally with its version, and the CVEs to ignore. See vulnix-whitelist(5).";
+      example = {
+        "openssl-3.0.0" = {
+          cve = [ "CVE-2024-0001" ];
+          comment = "Not reachable on this machine";
+        };
+      };
+    };
+
     tasks = lib.mkOption {
       default = { };
       description = "Work Workstation does in the background. Each task runs as its own process.";
@@ -325,8 +338,22 @@ in
         command = [ wsctl "disk" "refresh" ];
         interval = lib.mkDefault (6 * 60 * 60);
       };
+      services.workstation.tasks.updates = {
+        title = "Updates";
+        command = [ wsctl "updates" "check" ];
+        environment = {
+          HOMEBREW_NO_ANALYTICS = "1";
+          HOMEBREW_NO_AUTO_UPDATE = "1";
+        };
+        interval = lib.mkDefault (6 * 60 * 60);
+      };
       home.sessionVariables.WORKSTATION_PINENTRY = lib.getExe cfg.pinentry.package;
     }
+
+    (lib.mkIf (cfg.updates.vulnixWhitelist != { }) {
+      xdg.configFile."workstation/vulnix-whitelist.toml".source =
+        toml.generate "vulnix-whitelist.toml" cfg.updates.vulnixWhitelist;
+    })
 
     (lib.mkIf (cfg.agents != [ ]) {
       xdg.configFile."workstation/agents.json".text = builtins.toJSON { inherit (cfg) agents; };

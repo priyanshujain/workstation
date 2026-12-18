@@ -21,8 +21,8 @@ in
 
     package = lib.mkOption {
       type = lib.types.package;
-      default = self.packages.${pkgs.stdenv.hostPlatform.system}.wsctl.override { withPinentry = false; };
-      defaultText = lib.literalExpression "workstation.packages.\${system}.wsctl.override { withPinentry = false; }";
+      default = self.packages.${pkgs.stdenv.hostPlatform.system}.wsctl.override { withPinentry = false; withVulnix = false; };
+      defaultText = lib.literalExpression "workstation.packages.\${system}.wsctl.override { withPinentry = false; withVulnix = false; }";
     };
 
     viewerListen = lib.mkOption {

@@ -1,6 +1,12 @@
-{ lib, stdenv, rustPlatform, pinentry_mac, pinentry-qt, withPinentry ? true, src, switcher }:
+{ lib, stdenv, rustPlatform, pinentry_mac, pinentry-qt, vulnix, withPinentry ? true, withVulnix ? true, src, switcher }:
 let
   pinentry = if stdenv.hostPlatform.isDarwin then pinentry_mac else pinentry-qt;
+  vulnixRuntimeOnly = vulnix.overrideAttrs (old: {
+    doInstallCheck = false;
+    postFixup = (old.postFixup or "") + ''
+      rm $out/nix-support/propagated-build-inputs
+    '';
+  });
 in
 rustPlatform.buildRustPackage {
   pname = "wsctl";
@@ -10,7 +16,7 @@ rustPlatform.buildRustPackage {
   cargoBuildFlags = [ "--package" "wsctl" ];
   doCheck = false;
   env = {
-    WORKSTATION_TOOLS = lib.makeBinPath [ switcher ];
+    WORKSTATION_TOOLS = lib.makeBinPath ([ switcher ] ++ lib.optional withVulnix vulnixRuntimeOnly);
   } // lib.optionalAttrs withPinentry {
     WORKSTATION_PINENTRY_DEFAULT = lib.getExe pinentry;
   };
