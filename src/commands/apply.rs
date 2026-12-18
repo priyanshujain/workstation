@@ -13,10 +13,16 @@ pub struct Target {
 
 impl Target {
     pub fn parse(raw: &str) -> Result<Self> {
-        let (flake, host) = match raw.split_once('#') {
-            Some((flake, host)) => (flake, Some(host.to_string())),
-            None => (raw, None),
+        let flake = Self::flake(raw)?;
+        let host = match raw.split_once('#') {
+            Some((_, host)) => host.to_string(),
+            None => default_host(&flake)?,
         };
+        Ok(Self { flake, host })
+    }
+
+    pub fn flake(raw: &str) -> Result<String> {
+        let flake = raw.split_once('#').map_or(raw, |(flake, _)| flake);
         let flake = match flake.strip_prefix("~/") {
             Some(rest) => dirs::home_dir()
                 .context("no home directory")?
@@ -25,15 +31,10 @@ impl Target {
                 .to_string(),
             None => flake.to_string(),
         };
-        let flake = match std::fs::canonicalize(&flake) {
+        Ok(match std::fs::canonicalize(&flake) {
             Ok(path) if !flake.contains(':') => path.display().to_string(),
             _ => flake,
-        };
-        let host = match host {
-            Some(host) => host,
-            None => default_host(&flake)?,
-        };
-        Ok(Self { flake, host })
+        })
     }
 
     pub fn attr(&self) -> String {
@@ -49,9 +50,10 @@ fn default_host(flake: &str) -> Result<String> {
         "systemConfigs"
     };
     let attr = format!("{flake}#{configurations}");
-    let Ok(raw) = output(
+    let Ok(raw) = super::deadline::output(
         "nix",
         &["eval", "--json", &attr, "--apply", "builtins.attrNames"],
+        std::time::Duration::from_secs(300),
     ) else {
         return Ok(hostname);
     };
