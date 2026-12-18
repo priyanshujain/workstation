@@ -88,8 +88,7 @@ fn step(what: &str) {
     println!("{} {}", style("→").cyan(), style(what).bold());
 }
 
-/// Runs from a scratch directory, because the switch and build tools leave a `result` link in
-/// whatever directory they start in.
+#[cfg(target_os = "linux")]
 fn run(program: &str, args: &[&str]) -> Result<()> {
     run_command(Command::new(program), args)
 }
@@ -106,6 +105,8 @@ fn scratch_dir() -> Result<std::path::PathBuf> {
     Ok(scratch)
 }
 
+/// Runs from a scratch directory, because the switch and build tools leave a `result` link in
+/// whatever directory they start in.
 fn run_command(mut command: Command, args: &[&str]) -> Result<()> {
     let program = command.get_program().to_string_lossy().into_owned();
     let status = command
@@ -172,8 +173,11 @@ fn collect_garbage() {
 pub fn run_apply(target: &Target, dry_run: bool) -> Result<()> {
     let attr = target.attr();
     if dry_run {
-        step(&format!("darwin-rebuild build --flake {attr}"));
-        run("darwin-rebuild", &["build", "--flake", &attr])?;
+        step(&format!(
+            "nix build --no-link {}#darwinConfigurations.{}.system",
+            target.flake, target.host
+        ));
+        println!("    {}", style(build_darwin_system(target)?).dim());
         return super::xcode::ensure(true);
     }
     step(&format!("darwin-rebuild switch --flake {attr}"));
@@ -308,7 +312,7 @@ pub mod linux {
         let system = target.attr();
         if dry_run {
             step(&format!("system-manager build --flake {system}"));
-            run("system-manager", &["build", "--flake", &system])?;
+            println!("    {}", style(build_system_manager(&system)?).dim());
         } else {
             step(&format!("system-manager switch --flake {system}"));
             switch_system_manager(&system)?;
@@ -359,9 +363,18 @@ pub mod linux {
             run_sudo(&["grpconv"])?;
         }
 
-        let home = if dry_run { "build" } else { "switch" };
-        step(&format!("home-manager {home} --flake {}", target.flake));
-        run("home-manager", &[home, "--flake", &target.flake])
+        if dry_run {
+            step(&format!(
+                "home-manager build --no-out-link --flake {}",
+                target.flake
+            ));
+            return run(
+                "home-manager",
+                &["build", "--no-out-link", "--flake", &target.flake],
+            );
+        }
+        step(&format!("home-manager switch --flake {}", target.flake));
+        run("home-manager", &["switch", "--flake", &target.flake])
     }
 
     /// What `system-manager switch --sudo` does, with the root steps through wsctl's sudo.
@@ -384,6 +397,10 @@ pub mod linux {
                 "system-manager build --flake {system} failed with {}",
                 out.status
             );
+        }
+        let result_link = scratch_dir()?.join("result");
+        if result_link.is_symlink() {
+            std::fs::remove_file(&result_link)?;
         }
         let profile = String::from_utf8_lossy(&out.stdout).trim().to_string();
         if profile.is_empty() {
