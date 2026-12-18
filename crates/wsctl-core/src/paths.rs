@@ -10,10 +10,12 @@ pub fn config(file: &str) -> PathBuf {
     config_home().join(PRODUCT).join(file)
 }
 
-pub fn state(name: &str) -> PathBuf {
+pub fn state_home() -> PathBuf {
     xdg("XDG_STATE_HOME", ".local/state")
-        .join(PRODUCT)
-        .join(name)
+}
+
+pub fn state(name: &str) -> PathBuf {
+    state_home().join(PRODUCT).join(name)
 }
 
 pub fn logs() -> PathBuf {
