@@ -1,7 +1,7 @@
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result, bail};
 use console::style;
@@ -102,10 +102,10 @@ fn run(mut command: Command, name: &str) -> Result<()> {
     Ok(())
 }
 
-fn as_root(program: &str, arguments: &[&str]) -> Result<()> {
+fn as_root(program: impl AsRef<OsStr>, arguments: &[&str]) -> Result<()> {
     let mut command = privilege::sudo();
-    command.arg(program).args(arguments);
-    run(command, program)
+    command.arg(program.as_ref()).args(arguments);
+    run(command, &program.as_ref().to_string_lossy())
 }
 
 fn rbw(args: &[&str]) -> Result<String> {
@@ -199,17 +199,49 @@ fn install(config: &Config, mode: &Install, beside_app_store_copy: bool) -> Resu
     xcodes(config, mode, &install)
 }
 
-fn select(config: &Config, path: &Path) -> Result<()> {
-    let mut command = privilege::sudo();
-    command.arg(&config.xcodes).arg("select").arg(path);
-    run(command, "xcodes select")?;
+fn prepare(app: &Path) -> Result<()> {
+    let xcodebuild = app.join("Contents/Developer/usr/bin/xcodebuild");
     as_root("/usr/sbin/DevToolsSecurity", &["-enable"])?;
     as_root(
         "/usr/sbin/dseditgroup",
         &["-o", "edit", "-t", "group", "-a", "staff", "_developer"],
     )?;
-    as_root("/usr/bin/xcodebuild", &["-license", "accept"])?;
-    as_root("/usr/bin/xcodebuild", &["-runFirstLaunch"])
+    as_root(&xcodebuild, &["-license", "accept"])?;
+    as_root(&xcodebuild, &["-runFirstLaunch"])?;
+    touch_install_check(app)
+}
+
+fn touch_install_check(app: &Path) -> Result<()> {
+    let cache = output("/usr/bin/getconf", &["DARWIN_USER_CACHE_DIR"])?;
+    let system_build = output("/usr/bin/sw_vers", &["-buildVersion"])?;
+    let version_file = app.join("Contents/version.plist");
+    let tools_build = output(
+        "/usr/libexec/PlistBuddy",
+        &[
+            "-c",
+            "Print :ProductBuildVersion",
+            &version_file.to_string_lossy(),
+        ],
+    )?;
+    let check = format!(
+        "{}com.apple.dt.Xcode.InstallCheckCache_{}_{}",
+        cache.trim(),
+        system_build.trim(),
+        tools_build.trim()
+    );
+    std::fs::File::create(&check).with_context(|| format!("could not create {check}"))?;
+    Ok(())
+}
+
+fn select(config: &Config, app: &Path) -> Result<()> {
+    prepare(app)?;
+    let mut command = privilege::sudo();
+    command
+        .arg(&config.xcodes)
+        .arg("select")
+        .arg(app)
+        .stdin(Stdio::null());
+    run(command, "xcodes select")
 }
 
 fn note(message: String) {
