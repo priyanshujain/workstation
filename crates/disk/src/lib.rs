@@ -1,4 +1,5 @@
 pub mod audit;
+pub mod candidates;
 pub mod cleanup;
 pub mod conventions;
 pub mod invoker;
