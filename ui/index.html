@@ -2,71 +2,57 @@
 <html lang="en">
   <head>
     <meta charset="utf-8">
-    <title>Workstation</title>
+    <title>Workstation Settings</title>
     <link rel="stylesheet" href="window.css">
     <script type="module" src="window.js"></script>
   </head>
   <body>
     <svg class="symbols" aria-hidden="true">
+      <symbol id="icon-home" viewBox="0 0 24 24"><path d="M4 10.5 12 4l8 6.5V19a1 1 0 0 1-1 1h-4.5v-5.5h-5V20H5a1 1 0 0 1-1-1z" /></symbol>
+      <symbol id="icon-system" viewBox="0 0 24 24"><path d="M6.5 5h11A1.5 1.5 0 0 1 19 6.5V15H5V6.5A1.5 1.5 0 0 1 6.5 5zM3 18.5h18" /></symbol>
+      <symbol id="icon-apps" viewBox="0 0 24 24"><path d="M6 5h3a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zM15 5h3a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1h-3a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zM6 14h3a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1zM15 14h3a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1h-3a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1z" /></symbol>
+      <symbol id="icon-disk" viewBox="0 0 24 24"><path d="M6.4 5h11.2L21 13.5V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-3.5zM3 13.5h18M16.5 16.3h.01" /></symbol>
       <symbol id="icon-backup" viewBox="0 0 24 24"><path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1M3.5 4.5v4h4M12 7.5V12l3 2" /></symbol>
       <symbol id="icon-cleanup" viewBox="0 0 24 24"><path d="M11 4l1.7 4.8 4.8 1.7-4.8 1.7L11 17l-1.7-4.8-4.8-1.7 4.8-1.7zM18 15l.8 2.2 2.2.8-2.2.8L18 21l-.8-2.2-2.2-.8 2.2-.8z" /></symbol>
-      <symbol id="icon-disk" viewBox="0 0 24 24"><path d="M6.4 5h11.2L21 13.5V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-3.5zM3 13.5h18M16.5 16.3h.01" /></symbol>
-      <symbol id="icon-displays" viewBox="0 0 24 24"><path d="M5 4.5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2zM12 16.5V20M8.5 20h7" /></symbol>
-      <symbol id="icon-tabs" viewBox="0 0 24 24"><path d="M9 8h9a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2zM4 16V6.5A2.5 2.5 0 0 1 6.5 4H16M7 12h13" /></symbol>
       <symbol id="icon-clipboard" viewBox="0 0 24 24"><path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2M10 3h4a1 1 0 0 1 1 1v2a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM9 12h6M9 16h4" /></symbol>
-      <symbol id="icon-remote-docker" viewBox="0 0 24 24"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9" /></symbol>
-      <symbol id="icon-task" viewBox="0 0 24 24"><path d="M5 5h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM7 9.5l2.5 2.5L7 14.5M12 15h4" /></symbol>
-      <symbol id="icon-run" viewBox="0 0 24 24"><path class="solid" d="M8 5.5v13l10.5-6.5z" /></symbol>
-      <symbol id="icon-restart" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.5-5.8M20 3.5v4.2h-4.2" /></symbol>
-      <symbol id="icon-log" viewBox="0 0 24 24"><path d="M5 6.5h14M5 12h14M5 17.5h9" /></symbol>
+      <symbol id="icon-gauge" viewBox="0 0 24 24"><path d="M4 17a8 8 0 1 1 16 0M12 17l3.5-4.5M7 17h.01M17 17h.01" /></symbol>
+      <symbol id="icon-displays" viewBox="0 0 24 24"><path d="M5 4.5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2zM12 16.5V20M8.5 20h7" /></symbol>
+      <symbol id="icon-container" viewBox="0 0 24 24"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9" /></symbol>
+      <symbol id="icon-tabs" viewBox="0 0 24 24"><path d="M9 8h9a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2zM4 16V6.5A2.5 2.5 0 0 1 6.5 4H16M7 12h13" /></symbol>
+      <symbol id="icon-updates" viewBox="0 0 24 24"><path d="M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM12 7.5v8M8.5 12.5 12 16l3.5-3.5" /></symbol>
+      <symbol id="icon-job" viewBox="0 0 24 24"><path d="M5 5h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM7 9.5l2.5 2.5L7 14.5M12 15h4" /></symbol>
+      <symbol id="icon-alert" viewBox="0 0 24 24"><path d="M10.3 4.8 3.4 17a2 2 0 0 0 1.7 3h13.8a2 2 0 0 0 1.7-3L13.7 4.8a2 2 0 0 0-3.4 0zM12 9.5v4M12 16.8h.01" /></symbol>
+      <symbol id="icon-shield" viewBox="0 0 24 24"><path d="M12 3.5 19 6v5.5c0 4.3-3 7.6-7 9-4-1.4-7-4.7-7-9V6zM9.5 12l2 2 3.5-3.5" /></symbol>
+      <symbol id="icon-lock" viewBox="0 0 24 24"><path d="M8 11V8a4 4 0 0 1 8 0v3M7 11h10a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1z" /></symbol>
+      <symbol id="icon-clock" viewBox="0 0 24 24"><path d="M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM12 7.5V12l3 2" /></symbol>
+      <symbol id="icon-check" viewBox="0 0 24 24"><path d="M5.5 12.5l4 4 9-9" /></symbol>
+      <symbol id="icon-stop" viewBox="0 0 24 24"><path d="M7.5 12h9" /></symbol>
+      <symbol id="icon-cross" viewBox="0 0 24 24"><path d="M7.5 7.5l9 9M16.5 7.5l-9 9" /></symbol>
+      <symbol id="icon-chevron" viewBox="0 0 24 24"><path d="M9.5 6l6 6-6 6" /></symbol>
+      <symbol id="icon-back" viewBox="0 0 24 24"><path d="M14.5 6l-6 6 6 6" /></symbol>
+      <symbol id="icon-search" viewBox="0 0 24 24"><path d="M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM15.5 15.5 20 20" /></symbol>
     </svg>
 
-    <nav aria-label="Sections">
+    <nav id="pages" aria-label="Settings pages">
       <div class="titlebar" data-tauri-drag-region></div>
-      <button type="button" data-section="disk"><span class="badge blue"><svg aria-hidden="true"><use href="#icon-disk" /></svg></span>Disk</button>
-      <button type="button" data-section="tasks"><span class="badge purple"><svg aria-hidden="true"><use href="#icon-task" /></svg></span>Tasks</button>
+      <label class="search">
+        <svg aria-hidden="true"><use href="#icon-search" /></svg>
+        <input id="search" type="search" placeholder="Search" aria-label="Search settings" spellcheck="false" autocomplete="off">
+      </label>
+      <p id="jobs-label" class="group-label">Jobs</p>
+      <div id="job-pages"></div>
+      <p id="no-results" class="none" hidden>No Results</p>
     </nav>
 
     <main>
-      <section id="disk" aria-labelledby="disk-heading">
-        <header data-tauri-drag-region><h1 id="disk-heading" data-tauri-drag-region>Disk</h1></header>
-        <div class="body">
-          <div class="card padded">
-            <p class="headline"><span id="disk-free"></span><span id="disk-used" class="muted"></span></p>
-            <div id="disk-bar" role="img"></div>
-            <p class="note"><span id="disk-safe"></span><span id="disk-age" class="muted"></span></p>
-          </div>
-          <ul id="disk-kinds" class="card" aria-label="Kinds"></ul>
+      <header data-tauri-drag-region>
+        <div class="steps">
+          <button id="back" type="button" aria-label="Back" title="Back" disabled><svg aria-hidden="true"><use href="#icon-back" /></svg></button>
+          <button id="forward" type="button" aria-label="Forward" title="Forward" disabled><svg aria-hidden="true"><use href="#icon-chevron" /></svg></button>
         </div>
-      </section>
-
-      <section id="tasks" aria-labelledby="tasks-heading" hidden>
-        <header data-tauri-drag-region><h1 id="tasks-heading" data-tauri-drag-region>Tasks</h1></header>
-        <div class="body">
-          <ul id="task-list" class="card" aria-label="Background tasks"></ul>
-          <p id="tasks-note" class="muted" hidden></p>
-        </div>
-      </section>
+        <h1 id="title" data-tauri-drag-region></h1>
+      </header>
+      <div id="body" class="body"></div>
     </main>
-
-    <template id="kind-item">
-      <li class="kind"><i class="swatch"></i><span class="name"></span><span class="verdict"></span><span class="amount"></span></li>
-    </template>
-
-    <template id="task-row">
-      <li class="task" tabindex="-1">
-        <span class="disc"><svg aria-hidden="true"><use /></svg></span>
-        <div class="summary">
-          <span class="title"></span>
-          <span class="status"></span>
-        </div>
-        <div class="actions">
-          <button type="button" class="round log"><svg aria-hidden="true"><use href="#icon-log" /></svg></button>
-          <button type="button" class="round run"><svg aria-hidden="true"><use /></svg></button>
-        </div>
-        <p class="message" hidden></p>
-        <button type="button" class="pill settings" hidden>Open Full Disk Access</button>
-      </li>
-    </template>
   </body>
 </html>
