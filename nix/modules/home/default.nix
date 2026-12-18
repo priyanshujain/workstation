@@ -306,6 +306,11 @@ in
             default = name;
             description = "Name shown in the menu.";
           };
+          description = lib.mkOption {
+            type = lib.types.nullOr lib.types.str;
+            default = null;
+            description = "Plain sentence that says what the task does.";
+          };
           command = lib.mkOption {
             type = lib.types.nonEmptyListOf lib.types.str;
           };
@@ -335,11 +340,13 @@ in
       xdg.configFile."workstation/tasks.json".text = builtins.toJSON { inherit (cfg) tasks; };
       services.workstation.tasks.disk = {
         title = "Disk";
+        description = "Measures disk use for the disk report. It skips folders that macOS would ask permission to open.";
         command = [ wsctl "disk" "refresh" ];
         interval = lib.mkDefault (6 * 60 * 60);
       };
       services.workstation.tasks.updates = {
         title = "Updates";
+        description = "Checks for newer flake inputs and packages, known vulnerabilities in the installed Nix generations, and security advisories. It saves the result for the Updates view.";
         command = [ wsctl "updates" "check" ];
         environment = {
           HOMEBREW_NO_ANALYTICS = "1";
@@ -359,6 +366,7 @@ in
       xdg.configFile."workstation/agents.json".text = builtins.toJSON { inherit (cfg) agents; };
       services.workstation.tasks.cleanup = {
         title = "Cleanup";
+        description = "Looks for leftovers of coding agents: orphaned agent processes, temporary clones and abandoned git worktrees. It only reports them and removes nothing.";
         command = [ wsctl "agents" "leftovers" ];
         interval = lib.mkDefault (24 * 60 * 60);
       };
@@ -371,6 +379,7 @@ in
       };
       services.workstation.tasks.backup = {
         title = "Backup";
+        description = "Copies the declared folders to the backup destination with rclone, keeping earlier versions.";
         command = [ wsctl "backup" "run" ];
         inherit (cfg.backup) interval;
       };
@@ -380,6 +389,7 @@ in
       xdg.configFile."workstation/tabs.json".text = builtins.toJSON { inherit (cfg.tabs) rex safari chromium; };
       services.workstation.tasks.tabs = {
         title = "Tabs";
+        description = "Records the open tabs of the terminal, Safari and Chromium browsers. After a terminal restart it resumes the coding agents that ran in them.";
         command = [ wsctl "tabs" "record" ];
         interval = lib.mkDefault 60;
       };
@@ -390,6 +400,7 @@ in
     (lib.mkIf (cfg.clipboard.enable && cfg.clipboard.peer != null) {
       services.workstation.tasks.clipboard = {
         title = "Clipboard";
+        description = "Keeps the clipboard in sync with the host set in services.workstation.clipboard, over SSH, both ways.";
         command = [ (lib.getExe packages.clipboard) "connect" cfg.clipboard.peer ];
         environment.PATH = "/usr/bin:/bin";
         keepRunning = true;
@@ -399,6 +410,7 @@ in
     (lib.mkIf (cfg.remoteDocker.host != null) {
       services.workstation.tasks.remote-docker = {
         title = "Remote Docker";
+        description = "Lets local docker commands use the engine on the host set in services.workstation.remoteDocker, through an SSH tunnel. It also syncs bind-mounted folders to that host.";
         command = [ (lib.getExe packages.remote-docker) "-host" cfg.remoteDocker.host ];
         environment.PATH = "${pkgs.mutagen}/bin:/usr/local/bin:/usr/bin:/bin";
         keepRunning = true;
@@ -472,6 +484,7 @@ in
 
       services.workstation.tasks.displays = {
         title = "Displays";
+        description = "Keeps the main display on the one pinned in services.workstation.display. It runs again when the display layout changes.";
         command = [ wsctl "-v" "display" "apply" ];
         watch = [ "/Library/Preferences/com.apple.windowserver.displays.plist" ];
         interval = 60;
