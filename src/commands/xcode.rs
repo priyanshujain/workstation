@@ -291,8 +291,15 @@ pub fn ensure(dry_run: bool) -> Result<()> {
             note(format!("Xcode {version} needs xcodes: {reason}"));
             return Ok(());
         }
-        step(format!("xcodes install {version}"));
-        install(&config, &mode, found.iter().any(|entry| entry.pinned))?;
+        let beside_app_store_copy = found.iter().any(|entry| entry.pinned);
+        if beside_app_store_copy {
+            step(format!(
+                "xcodes download {version}, then install it beside the App Store copy"
+            ));
+        } else {
+            step(format!("xcodes install {version}"));
+        }
+        install(&config, &mode, beside_app_store_copy)?;
         found = entries(&config)?;
     }
     let copy = xcodes_copy(&found).context("xcodes did not install the pinned Xcode")?;
