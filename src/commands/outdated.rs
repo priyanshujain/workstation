@@ -1,25 +1,40 @@
 use std::path::Path;
+use std::process::Command;
+use std::time::Duration;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use console::style;
 use serde_json::Value;
 
-use super::apply::{Target, output};
+use super::apply::Target;
+use super::deadline;
 
-struct Input {
+const GIT_LIMIT: Duration = Duration::from_secs(60);
+const PACKAGES_LIMIT: Duration = Duration::from_secs(300);
+
+struct Pin {
     name: String,
     url: String,
     reference: String,
     locked: String,
 }
 
+pub struct Input {
+    pub name: String,
+    pub reference: String,
+    pub locked: String,
+    pub latest: Result<String>,
+}
+
+pub use os::outdated_packages;
+
 pub fn run(target: &Target) -> Result<()> {
-    inputs(target)?;
+    print_inputs(&inputs(&target.flake)?);
     os::packages(target)
 }
 
-fn lock(target: &Target) -> Result<Value> {
-    let path = Path::new(&target.flake).join("flake.lock");
+fn lock(flake: &str) -> Result<Value> {
+    let path = Path::new(flake).join("flake.lock");
     let raw = std::fs::read_to_string(&path).with_context(|| {
         format!(
             "could not read {}; outdated needs a local flake",
@@ -29,7 +44,7 @@ fn lock(target: &Target) -> Result<Value> {
     Ok(serde_json::from_str(&raw)?)
 }
 
-fn direct_inputs(lock: &Value) -> Vec<Input> {
+fn direct_inputs(lock: &Value) -> Vec<Pin> {
     let nodes = &lock["nodes"];
     let root = lock["root"].as_str().unwrap_or("root");
     let Some(inputs) = nodes[root]["inputs"].as_object() else {
@@ -54,7 +69,7 @@ fn direct_inputs(lock: &Value) -> Vec<Input> {
             Some("git") => original["url"].as_str().unwrap_or_default().to_string(),
             _ => continue,
         };
-        found.push(Input {
+        found.push(Pin {
             name: name.clone(),
             url,
             reference: original["ref"].as_str().unwrap_or("HEAD").to_string(),
@@ -64,12 +79,23 @@ fn direct_inputs(lock: &Value) -> Vec<Input> {
     found
 }
 
-fn head(input: &Input) -> Result<String> {
-    let peeled_ref = format!("{}^{{}}", input.reference);
-    let raw = output(
-        "git",
-        &["ls-remote", &input.url, &input.reference, &peeled_ref],
-    )?;
+fn head(pin: &Pin, custom_ssh: bool) -> Result<String> {
+    let peeled_ref = format!("{}^{{}}", pin.reference);
+    let mut git = Command::new("git");
+    git.args(["ls-remote", &pin.url, &pin.reference, &peeled_ref])
+        .env("GIT_TERMINAL_PROMPT", "0");
+    if !custom_ssh {
+        git.env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes");
+    }
+    let out = deadline::run(&mut git, GIT_LIMIT)?;
+    if !out.status.success() {
+        bail!(
+            "git ls-remote {} failed: {}",
+            pin.url,
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
+    }
+    let raw = String::from_utf8_lossy(&out.stdout);
     let lines: Vec<(&str, &str)> = raw
         .lines()
         .filter_map(|l| l.split_once(char::is_whitespace))
@@ -82,24 +108,37 @@ fn head(input: &Input) -> Result<String> {
         .context("no such ref upstream")
 }
 
-fn inputs(target: &Target) -> Result<()> {
-    let inputs = direct_inputs(&lock(target)?);
-    let heads: Vec<(Input, Result<String>)> = std::thread::scope(|s| {
-        let handles: Vec<_> = inputs
+fn custom_ssh() -> bool {
+    std::env::var_os("GIT_SSH_COMMAND").is_some()
+        || std::env::var_os("GIT_SSH").is_some()
+        || deadline::output("git", &["config", "--get", "core.sshCommand"], GIT_LIMIT)
+            .is_ok_and(|command| !command.trim().is_empty())
+}
+
+pub fn inputs(flake: &str) -> Result<Vec<Input>> {
+    let pins = direct_inputs(&lock(flake)?);
+    let custom_ssh = custom_ssh();
+    Ok(std::thread::scope(|s| {
+        let handles: Vec<_> = pins
             .into_iter()
-            .map(|input| {
-                s.spawn(move || {
-                    let head = head(&input);
-                    (input, head)
+            .map(|pin| {
+                s.spawn(move || Input {
+                    latest: head(&pin, custom_ssh),
+                    name: pin.name,
+                    reference: pin.reference,
+                    locked: pin.locked,
                 })
             })
             .collect();
         handles.into_iter().filter_map(|h| h.join().ok()).collect()
-    });
+    }))
+}
+
+fn print_inputs(inputs: &[Input]) {
     println!("{}", style("Flake inputs").bold());
     let mut behind = 0;
-    for (input, head) in &heads {
-        match head {
+    for input in inputs {
+        match &input.latest {
             Ok(head) if *head == input.locked => {
                 println!(
                     "{} {:<20} {}",
@@ -135,7 +174,6 @@ fn inputs(target: &Target) -> Result<()> {
         .dim()
     );
     println!();
-    Ok(())
 }
 
 #[cfg(target_os = "linux")]
@@ -143,40 +181,91 @@ mod os {
     use anyhow::Result;
     use console::style;
 
-    use super::{Target, output};
+    use super::{PACKAGES_LIMIT, Target, deadline};
 
-    pub fn packages(target: &Target) -> Result<()> {
-        println!("{}", style("pacman").bold());
+    enum Pacman {
+        Snapshot { date: String, today: String },
+        Mirrors(Vec<String>),
+    }
+
+    fn pacman(target: &Target) -> Result<Pacman> {
         let attr = format!(
             "{}#systemConfigs.{}.config.pacman.snapshot",
             target.flake, target.host
         );
-        let snapshot: Option<String> =
-            serde_json::from_str(&output("nix", &["eval", "--json", &attr])?)?;
+        let snapshot: Option<String> = serde_json::from_str(&deadline::output(
+            "nix",
+            &["eval", "--json", &attr],
+            PACKAGES_LIMIT,
+        )?)?;
         if let Some(date) = snapshot {
-            let today = output("date", &["+%F"])?.trim().to_string();
-            println!(
-                "{} pinned to the Arch Linux Archive of {date}, today is {today}",
-                style("!").yellow()
-            );
-            println!(
-                "    {}",
-                style("wsctl upgrade --snapshot moves it to today").dim()
-            );
-            return Ok(());
+            let today = deadline::output("date", &["+%F"], PACKAGES_LIMIT)?
+                .trim()
+                .to_string();
+            return Ok(Pacman::Snapshot { date, today });
         }
-        let out = std::process::Command::new("checkupdates").output()?;
+        let out = deadline::run(
+            &mut std::process::Command::new("checkupdates"),
+            PACKAGES_LIMIT,
+        )?;
         let raw = String::from_utf8_lossy(&out.stdout);
-        let updates: Vec<&str> = raw.lines().collect();
-        if updates.is_empty() {
+        Ok(Pacman::Mirrors(raw.lines().map(String::from).collect()))
+    }
+
+    pub fn outdated_packages(flake: &str) -> Result<(Vec<updates::Package>, Vec<String>)> {
+        let lines = match pacman(&Target::parse(flake)?)? {
+            Pacman::Snapshot { date, today } if date == today => return Ok(Default::default()),
+            Pacman::Snapshot { date, today } => {
+                let package = updates::Package {
+                    name: "pacman.snapshot".into(),
+                    installed: date,
+                    latest: today,
+                };
+                return Ok((vec![package], Vec::new()));
+            }
+            Pacman::Mirrors(lines) => lines,
+        };
+        let mut packages = Vec::new();
+        let mut skipped = Vec::new();
+        for line in lines {
+            let mut words = line.split_whitespace();
+            match (words.next(), words.next(), words.nth(1)) {
+                (Some(name), Some(installed), Some(latest)) => packages.push(updates::Package {
+                    name: name.to_string(),
+                    installed: installed.to_string(),
+                    latest: latest.to_string(),
+                }),
+                _ => skipped.push(format!("{line}: not a checkupdates line")),
+            }
+        }
+        Ok((packages, skipped))
+    }
+
+    pub fn packages(target: &Target) -> Result<()> {
+        println!("{}", style("pacman").bold());
+        let pending = match pacman(target)? {
+            Pacman::Snapshot { date, today } => {
+                println!(
+                    "{} pinned to the Arch Linux Archive of {date}, today is {today}",
+                    style("!").yellow()
+                );
+                println!(
+                    "    {}",
+                    style("wsctl upgrade --snapshot moves it to today").dim()
+                );
+                return Ok(());
+            }
+            Pacman::Mirrors(lines) => lines,
+        };
+        if pending.is_empty() {
             println!("{} up to date with the mirrors", style("✓").green());
         } else {
             println!(
                 "{} {} updates on the mirrors, not pinned (pacman.snapshot is unset)",
                 style("!").yellow(),
-                updates.len()
+                pending.len()
             );
-            for line in updates {
+            for line in &pending {
                 println!("    {}", style(line).yellow());
             }
         }
@@ -189,11 +278,38 @@ mod os {
     use anyhow::Result;
     use console::style;
 
-    use super::{Target, output};
+    use super::{PACKAGES_LIMIT, Target, deadline};
+
+    fn homebrew() -> Result<String> {
+        deadline::output("brew", &["outdated", "--verbose"], PACKAGES_LIMIT)
+    }
+
+    pub fn outdated_packages(_flake: &str) -> Result<(Vec<updates::Package>, Vec<String>)> {
+        let mut packages = Vec::new();
+        let mut skipped = Vec::new();
+        for line in homebrew()?.lines() {
+            match parse(line) {
+                Some(package) => packages.push(package),
+                None => skipped.push(format!("{line}: not a brew outdated line")),
+            }
+        }
+        Ok((packages, skipped))
+    }
+
+    fn parse(line: &str) -> Option<updates::Package> {
+        let (name, rest) = line.split_once(" (")?;
+        let (installed, rest) = rest.split_once(") ")?;
+        let latest = rest.split_whitespace().nth(1)?;
+        Some(updates::Package {
+            name: name.to_string(),
+            installed: installed.to_string(),
+            latest: latest.to_string(),
+        })
+    }
 
     pub fn packages(_target: &Target) -> Result<()> {
         println!("{}", style("Homebrew").bold());
-        let raw = output("brew", &["outdated", "--verbose"])?;
+        let raw = homebrew()?;
         if raw.trim().is_empty() {
             println!("{} nothing outdated", style("✓").green());
         } else {
