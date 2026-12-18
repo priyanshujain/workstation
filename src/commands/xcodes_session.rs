@@ -9,6 +9,8 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail};
 use wsctl_core::pinentry;
 
+use super::xcodes_progress::Echo;
+
 const POLL_MILLISECONDS: i32 = 1000;
 const UNKNOWN_PROMPT_LIMIT: Duration = Duration::from_secs(120);
 const RECENT_LIMIT: usize = 4000;
@@ -41,11 +43,20 @@ fn open_terminal() -> Result<Terminal> {
             slave: OwnedFd::from_raw_fd(slave),
         }
     };
+    for fd in [master, slave] {
+        if unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) } != 0 {
+            bail!("could not mark the pseudo terminal close-on-exec");
+        }
+    }
     let mut settings: libc::termios = unsafe { std::mem::zeroed() };
-    unsafe {
-        libc::tcgetattr(slave, &mut settings);
-        settings.c_lflag &= !libc::ECHO;
-        libc::tcsetattr(slave, libc::TCSANOW, &settings);
+    let echo_off = unsafe {
+        libc::tcgetattr(slave, &mut settings) == 0 && {
+            settings.c_lflag &= !libc::ECHO;
+            libc::tcsetattr(slave, libc::TCSANOW, &settings) == 0
+        }
+    };
+    if !echo_off {
+        bail!("could not turn off echo on the pseudo terminal");
     }
     Ok(terminal)
 }
@@ -66,13 +77,23 @@ fn spawn_on(terminal: &Terminal, mut command: Command) -> Result<Child> {
     command.spawn().context("could not run xcodes")
 }
 
-fn readable(fd: i32) -> bool {
+fn readable(fd: i32) -> std::io::Result<bool> {
     let mut watched = libc::pollfd {
         fd,
         events: libc::POLLIN,
         revents: 0,
     };
-    unsafe { libc::poll(&mut watched, 1, POLL_MILLISECONDS) > 0 }
+    match unsafe { libc::poll(&mut watched, 1, POLL_MILLISECONDS) } {
+        0.. => Ok(watched.revents != 0),
+        _ => {
+            let error = std::io::Error::last_os_error();
+            if error.kind() == std::io::ErrorKind::Interrupted {
+                Ok(false)
+            } else {
+                Err(error)
+            }
+        }
+    }
 }
 
 fn stop(child: &mut Child, message: &str) -> Result<()> {
@@ -96,10 +117,15 @@ pub fn run(command: Command, pinentry_program: &Path) -> Result<()> {
     drop(slave);
     let mut master = File::from(master);
     let mut recent: Vec<u8> = Vec::new();
+    let mut echo = Echo::default();
     let mut quiet_since = Instant::now();
     let mut chunk = [0u8; 4096];
     loop {
-        if !readable(master.as_raw_fd()) {
+        let ready = match readable(master.as_raw_fd()) {
+            Ok(ready) => ready,
+            Err(error) => return stop(&mut child, &format!("could not wait for xcodes: {error}")),
+        };
+        if !ready {
             let text = String::from_utf8_lossy(&recent);
             if waits_for_input(&text) && quiet_since.elapsed() >= UNKNOWN_PROMPT_LIMIT {
                 return stop(&mut child, "xcodes waited on a prompt wsctl does not know");
@@ -111,9 +137,12 @@ pub fn run(command: Command, pinentry_program: &Path) -> Result<()> {
             Ok(count) => count,
         };
         quiet_since = Instant::now();
-        let mut stdout = std::io::stdout().lock();
-        stdout.write_all(&chunk[..count])?;
-        stdout.flush()?;
+        if let Err(error) = echo.feed(&chunk[..count]) {
+            return stop(
+                &mut child,
+                &format!("could not show xcodes output: {error}"),
+            );
+        }
         recent.extend_from_slice(&chunk[..count]);
         if recent.len() > RECENT_LIMIT {
             recent.drain(..recent.len() - RECENT_LIMIT);
@@ -146,7 +175,12 @@ pub fn run(command: Command, pinentry_program: &Path) -> Result<()> {
         code.push(b'\n');
         let written = master.write_all(&code).and_then(|()| master.flush());
         pinentry::wipe(&mut code);
-        written.context("could not hand the code to xcodes")?;
+        if let Err(error) = written {
+            return stop(
+                &mut child,
+                &format!("could not hand the code to xcodes: {error}"),
+            );
+        }
         recent.clear();
     }
     let status = child.wait().context("could not run xcodes")?;

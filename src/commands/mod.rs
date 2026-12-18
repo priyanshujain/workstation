@@ -33,4 +33,5 @@ pub mod vulnerabilities;
 pub mod why;
 #[cfg(target_os = "macos")]
 pub mod xcode;
+pub mod xcodes_progress;
 pub mod xcodes_session;
