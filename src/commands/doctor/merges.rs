@@ -1,11 +1,13 @@
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
+
+use wsctl_core::home_patterns::expand;
 
 use super::{Check, home};
 
@@ -96,26 +98,6 @@ fn same_content(before: &[u8], after: &[u8]) -> bool {
         (Ok(before), Ok(after)) => before == after,
         _ => false,
     }
-}
-
-fn expand(root: &Path, patterns: &[String]) -> Result<Vec<String>> {
-    let out = Command::new("bash")
-        .args([
-            "-c",
-            r#"cd "$1" && shift && IFS= && shopt -s nullglob && for p in "$@"; do for f in $p; do [ -f "$f" ] && printf '%s\0' "$f"; done; done; true"#,
-            "expand",
-        ])
-        .arg(root)
-        .args(patterns)
-        .output()?;
-    if !out.status.success() {
-        bail!("could not expand {}", patterns.join(" "));
-    }
-    Ok(String::from_utf8_lossy(&out.stdout)
-        .split('\0')
-        .filter(|f| !f.is_empty())
-        .map(str::to_string)
-        .collect())
 }
 
 const CHECK_TIMEOUT: Duration = Duration::from_secs(20);
