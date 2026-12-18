@@ -22,13 +22,13 @@ pub fn offers(places: &Places, closed: &[PathBuf], projects: &[Project]) -> Vec<
 
     for project in projects {
         for artifact in &project.artifacts {
-            targets.push(Target::new(
+            targets.push(Target::pending(
                 format!(
                     "Build output > {}",
                     conventions::project_name(&project.root)
                 ),
                 artifact.path.display().to_string(),
-                artifact.size,
+                Measure::Tree(artifact.path.clone()),
                 CleanAction::RemoveDir(artifact.path.clone()),
             ));
         }
