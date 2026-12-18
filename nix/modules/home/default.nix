@@ -448,7 +448,7 @@ in
     })
 
     (lib.mkIf (isDarwin && cfg.app.enable) {
-      home.activation.workstationApp = lib.hm.dag.entryBetween [ "setupLaunchAgents" ] [ "linkGeneration" ]
+      home.activation.workstationApp = lib.hm.dag.entryBetween [ "linkGeneration" "setupLaunchAgents" ] [ "writeBoundary" ]
         "run ${pkgs.bash}/bin/bash ${./install-app.sh} ${cfg.app.package} ${lib.escapeShellArg cfg.app.signingIdentity}";
 
       launchd.agents.Workstation = {
