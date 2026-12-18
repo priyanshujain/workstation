@@ -1,4 +1,6 @@
 #[cfg(target_os = "macos")]
+mod app_detail;
+#[cfg(target_os = "macos")]
 mod app_icon;
 #[cfg(target_os = "macos")]
 mod app_inventory;
@@ -69,6 +71,7 @@ fn main() {
             commands::system_info,
             commands::app_inventory,
             commands::app_icon,
+            commands::app_detail,
             commands::disk_kind,
             commands::clean_disk,
             commands::open_tabs,

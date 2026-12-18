@@ -4,6 +4,7 @@ use tauri::AppHandle;
 use updates::UpdatesReport;
 use worker::{Config, Places, Run};
 
+use crate::app_detail::{self, AppDetail};
 use crate::app_icon;
 use crate::app_inventory::AppInventory;
 use crate::attention::{self, Item};
@@ -53,12 +54,17 @@ pub fn system_info(app: AppHandle) -> SystemInfo {
 
 #[tauri::command(async)]
 pub fn app_inventory() -> AppInventory {
-    AppInventory::read()
+    objc2::rc::autoreleasepool(|_| AppInventory::read())
 }
 
 #[tauri::command(async)]
 pub fn app_icon(path: String, size: u32) -> Result<String, String> {
     app_icon::data_url(&path, size)
+}
+
+#[tauri::command(async)]
+pub fn app_detail(key: String) -> Result<AppDetail, String> {
+    app_detail::read(&key)
 }
 
 #[tauri::command(async)]

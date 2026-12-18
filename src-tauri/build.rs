@@ -10,6 +10,7 @@ fn main() {
             "system_info",
             "app_inventory",
             "app_icon",
+            "app_detail",
             "disk_kind",
             "clean_disk",
             "open_tabs",

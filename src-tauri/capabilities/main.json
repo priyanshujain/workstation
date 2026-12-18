@@ -17,6 +17,7 @@
     "allow-system-info",
     "allow-app-inventory",
     "allow-app-icon",
+    "allow-app-detail",
     "allow-disk-kind",
     "allow-clean-disk",
     "allow-open-tabs",

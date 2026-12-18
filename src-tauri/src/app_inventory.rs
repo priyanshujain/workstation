@@ -6,6 +6,7 @@ use apps::bundle::{self, AppBundle};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::app_detail::{AppRef, DefaultAppRules};
 use crate::merged_settings::{self, Declared, MergedSettings};
 
 const ACTIVATION: &str = "/run/current-system/activate";
@@ -36,22 +37,14 @@ struct InstalledApp {
 
 #[derive(Serialize)]
 struct DefaultApp {
-    app: String,
-    types: Vec<String>,
+    app: AppRef,
+    types: usize,
 }
 
 #[derive(Serialize)]
 struct Replacement {
-    from: String,
-    to: String,
-}
-
-#[derive(Deserialize, Default)]
-struct DefaultAppRules {
-    #[serde(default)]
-    types: BTreeMap<String, String>,
-    #[serde(default)]
-    replace: BTreeMap<String, String>,
+    from: AppRef,
+    to: AppRef,
 }
 
 struct ActivationStep {
@@ -78,15 +71,15 @@ impl AppInventory {
         let casks = casks();
         let activation = HomeActivation::read(&mut problems);
         let bundles = installed();
-        let names: BTreeMap<String, String> = bundles
+        let by_id: BTreeMap<String, &AppBundle> = bundles
             .iter()
-            .filter_map(|app| Some((app.bundle_id.clone()?.to_lowercase(), app.name.clone())))
+            .filter_map(|app| Some((app.bundle_id.clone()?.to_lowercase(), app)))
             .collect();
-        let name_of = |id: &str| {
-            names
-                .get(&id.to_lowercase())
-                .cloned()
-                .unwrap_or_else(|| id.to_string())
+        let app_of = |id: &str| match by_id.get(&id.to_lowercase()) {
+            Some(app) => {
+                AppRef::installed(app.name.clone(), app.path.clone(), app.bundle_id.clone())
+            }
+            None => AppRef::of(id),
         };
         let rules: DefaultAppRules = config("default-apps.json", &mut problems);
         let merges: BTreeMap<String, Declared> = config("merges.json", &mut problems);
@@ -95,13 +88,13 @@ impl AppInventory {
                 .iter()
                 .map(|app| describe(app, &casks, &activation, &checks))
                 .collect(),
-            default_apps: default_apps(&rules, &name_of),
+            default_apps: default_apps(&rules, &app_of),
             replaced: rules
                 .replace
                 .iter()
                 .map(|(from, to)| Replacement {
-                    from: name_of(from),
-                    to: name_of(to),
+                    from: app_of(from),
+                    to: app_of(to),
                 })
                 .collect(),
             merges: merged_settings::read(merges, &bundles),
@@ -110,7 +103,7 @@ impl AppInventory {
     }
 }
 
-fn config<T: for<'de> Deserialize<'de> + Default>(name: &str, problems: &mut Vec<String>) -> T {
+pub fn config<T: for<'de> Deserialize<'de> + Default>(name: &str, problems: &mut Vec<String>) -> T {
     let path = wsctl_core::paths::config(name);
     let Ok(raw) = std::fs::read_to_string(&path) else {
         return T::default();
@@ -410,15 +403,18 @@ fn declared_casks() -> BTreeSet<String> {
         .collect()
 }
 
-fn default_apps(rules: &DefaultAppRules, name_of: &dyn Fn(&str) -> String) -> Vec<DefaultApp> {
-    let mut by_app: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for (kind, app) in &rules.types {
-        by_app.entry(name_of(app)).or_default().push(kind.clone());
+fn default_apps(rules: &DefaultAppRules, app_of: &dyn Fn(&str) -> AppRef) -> Vec<DefaultApp> {
+    let mut by_app: BTreeMap<String, usize> = BTreeMap::new();
+    for app in rules.types.values() {
+        *by_app.entry(app.clone()).or_default() += 1;
     }
     let mut grouped: Vec<DefaultApp> = by_app
         .into_iter()
-        .map(|(app, types)| DefaultApp { app, types })
+        .map(|(app, types)| DefaultApp {
+            app: app_of(&app),
+            types,
+        })
         .collect();
-    grouped.sort_by_key(|group| std::cmp::Reverse(group.types.len()));
+    grouped.sort_by_key(|group| std::cmp::Reverse(group.types));
     grouped
 }

@@ -12,7 +12,8 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{NSDictionary, NSPoint, NSRect, NSSize, NSString};
 
-const SIZES: [u32; 2] = [32, 64];
+const SIZES: [u32; 3] = [32, 64, 128];
+const PRIVATE_FOLDERS: [&str; 3] = ["Desktop", "Documents", "Downloads"];
 
 static RENDERING: Mutex<()> = Mutex::new(());
 
@@ -111,23 +112,38 @@ fn fnv(bytes: &[u8]) -> u64 {
     })
 }
 
-fn installed_bundle(path: &str) -> Result<PathBuf, String> {
+pub fn installed_bundle(path: &str) -> Result<PathBuf, String> {
     let bundle = Path::new(path);
-    let plain = bundle.is_absolute()
+    let private = dirs::home_dir().is_some_and(|home| {
+        PRIVATE_FOLDERS
+            .iter()
+            .any(|folder| bundle.starts_with(home.join(folder)))
+    });
+    let plain = !private
+        && bundle.is_absolute()
         && bundle
             .components()
             .all(|part| !matches!(part, Component::ParentDir | Component::CurDir));
     let is_app = bundle
         .extension()
         .is_some_and(|extension| extension == "app");
-    let installed = bundle
-        .parent()
-        .is_some_and(|folder| apps::bundle::search_dirs().iter().any(|dir| dir == folder));
-    if plain && is_app && installed && bundle.is_dir() {
+    let installed = || {
+        bundle
+            .parent()
+            .is_some_and(|folder| apps::bundle::search_dirs().iter().any(|dir| dir == folder))
+            || known_to_launch_services(bundle)
+    };
+    if plain && is_app && bundle.is_dir() && installed() {
         Ok(bundle.to_path_buf())
     } else {
         Err(format!("{path} is not an installed app"))
     }
+}
+
+fn known_to_launch_services(bundle: &Path) -> bool {
+    apps::plist::string_at(&bundle.join("Contents/Info.plist"), "CFBundleIdentifier")
+        .and_then(|id| autoreleasepool(|_| apps::launch_services::app_path(&id)))
+        .is_some_and(|found| found == bundle)
 }
 
 fn render(bundle: &Path, size: u32) -> Option<Vec<u8>> {
