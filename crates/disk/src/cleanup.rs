@@ -350,6 +350,11 @@ impl Target {
         if holds_repository(path) {
             return Err(format!("{}: holds a git repository", self.name));
         }
+        if matches!(self.action, CleanAction::RemoveDir(_))
+            && let Some(reason) = tracked_files_refusal(path)
+        {
+            return Err(format!("{}: {reason}", self.name));
+        }
         if let Some(busy) = live.check(path).first() {
             return Err(format!("{}: {busy}", self.name));
         }
@@ -386,6 +391,29 @@ fn holds_repository(path: &Path) -> bool {
     std::iter::once(path.to_path_buf())
         .chain(children)
         .any(|dir| dir.join(".git").exists())
+}
+
+fn tracked_files_refusal(dir: &Path) -> Option<&'static str> {
+    if !dir.is_dir() {
+        return None;
+    }
+    let unchecked = Some("git could not check it for committed files");
+    let Ok(out) = Command::new("git")
+        .env("LC_ALL", "C")
+        .arg("-C")
+        .arg(dir)
+        .args(["ls-files", "--", "."])
+        .output()
+    else {
+        return unchecked;
+    };
+    if out.status.success() {
+        return (!out.stdout.is_empty()).then_some("holds files committed to git");
+    }
+    match String::from_utf8_lossy(&out.stderr).contains("not a git repository") {
+        true => None,
+        false => unchecked,
+    }
 }
 
 // `rm -rf` instead of fs::remove_* because BSD/macOS `rm -f` chmods read-only
