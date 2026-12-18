@@ -1,0 +1,92 @@
+use std::path::PathBuf;
+use std::process::Command;
+use std::time::Duration;
+
+use anyhow::{Context, Result, bail};
+use serde::Deserialize;
+use updates::Vulnerability;
+
+use super::deadline;
+
+#[derive(Deserialize)]
+struct Finding {
+    pname: String,
+    version: String,
+    affected_by: Vec<String>,
+    #[serde(default)]
+    cvssv3_basescore: std::collections::BTreeMap<String, f32>,
+    #[serde(default)]
+    description: std::collections::BTreeMap<String, String>,
+}
+
+const VULNIX_LIMIT: Duration = Duration::from_secs(30 * 60);
+
+pub fn scan() -> Result<(Vec<Vulnerability>, Vec<String>)> {
+    let generations = generations();
+    if generations.is_empty() {
+        bail!("found no active Nix system or home-manager generation");
+    }
+    let cache = dirs::cache_dir()
+        .context("no cache directory")?
+        .join("workstation/vulnix");
+    let mut vulnix = Command::new("vulnix");
+    vulnix
+        .args(["--json", "--closure"])
+        .arg("--cache-dir")
+        .arg(&cache);
+    let whitelist = wsctl_core::paths::config("vulnix-whitelist.toml");
+    if whitelist.exists() {
+        vulnix.arg("--whitelist").arg(&whitelist);
+    }
+    let out = deadline::run(vulnix.args(&generations), VULNIX_LIMIT)?;
+    let findings: Vec<Finding> = serde_json::from_slice(&out.stdout).map_err(|_| {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let last = stderr.lines().rev().find(|l| !l.trim().is_empty());
+        anyhow::anyhow!(
+            "vulnix failed with {}: {}",
+            out.status,
+            last.unwrap_or_default().trim()
+        )
+    })?;
+    Ok((
+        findings.into_iter().map(vulnerability).collect(),
+        Vec::new(),
+    ))
+}
+
+fn vulnerability(finding: Finding) -> Vulnerability {
+    let worst = finding
+        .cvssv3_basescore
+        .iter()
+        .max_by(|a, b| a.1.total_cmp(b.1));
+    let description = worst
+        .and_then(|(id, _)| finding.description.get(id))
+        .or_else(|| finding.description.values().next())
+        .cloned();
+    Vulnerability {
+        package: finding.pname,
+        version: finding.version,
+        severity: worst.map(|(_, score)| *score),
+        ids: finding.affected_by,
+        description,
+    }
+}
+
+fn generations() -> Vec<PathBuf> {
+    let system = [
+        PathBuf::from("/run/current-system"),
+        PathBuf::from("/nix/var/nix/profiles/system-manager-profiles/system-manager"),
+    ];
+    let state = wsctl_core::paths::state_home();
+    let user = std::env::var_os("USER").unwrap_or_default();
+    let home = [
+        state.join("home-manager/gcroots/current-home"),
+        state.join("nix/profiles/home-manager"),
+        PathBuf::from("/nix/var/nix/profiles/per-user")
+            .join(user)
+            .join("home-manager"),
+    ];
+    let mut found: Vec<PathBuf> = system.into_iter().filter(|path| path.exists()).collect();
+    found.extend(home.into_iter().find(|path| path.exists()));
+    found
+}
