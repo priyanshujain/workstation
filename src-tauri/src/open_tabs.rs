@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use serde::Serialize;
 use tabs::{Closed, Store, Tab};
 
@@ -8,6 +10,7 @@ const RECENT_LIMIT: usize = 40;
 #[serde(rename_all = "camelCase")]
 pub struct OpenTabs {
     apps: Vec<AppTabs>,
+    agents: Vec<String>,
     closed: Vec<ClosedTab>,
     problem: Option<String>,
     closed_problem: Option<String>,
@@ -16,6 +19,7 @@ pub struct OpenTabs {
 #[derive(Serialize)]
 struct AppTabs {
     app: String,
+    bundle: Option<PathBuf>,
     tabs: Vec<TabLine>,
     problem: Option<String>,
 }
@@ -24,6 +28,7 @@ struct AppTabs {
 #[serde(rename_all = "camelCase")]
 struct TabLine {
     title: String,
+    program: String,
     place: String,
     resume: Option<String>,
 }
@@ -47,6 +52,7 @@ impl OpenTabs {
                 tab.title.clone()
             },
             place: tab.place.clone(),
+            program: tab.program.clone(),
             resume: tabs::resume_command(&agents, tab),
         };
         let (apps, problem) = match tabs::read_all() {
@@ -55,11 +61,13 @@ impl OpenTabs {
                     .into_iter()
                     .map(|reading| match reading.tabs {
                         Ok(tabs) => AppTabs {
+                            bundle: bundle_of(&reading.app),
                             app: reading.app,
                             tabs: tabs.iter().map(line).collect(),
                             problem: None,
                         },
                         Err(error) => AppTabs {
+                            bundle: bundle_of(&reading.app),
                             app: reading.app,
                             tabs: Vec::new(),
                             problem: Some(format!("{error:#}")),
@@ -75,6 +83,11 @@ impl OpenTabs {
             Err(error) => (Vec::new(), Some(format!("{error:#}"))),
         };
         Self {
+            agents: agents
+                .agents
+                .iter()
+                .map(|agent| agent.command.clone())
+                .collect(),
             apps,
             closed: closed
                 .into_iter()
@@ -88,6 +101,21 @@ impl OpenTabs {
             closed_problem,
         }
     }
+}
+
+fn bundle_of(app: &str) -> Option<PathBuf> {
+    let prefix = format!("{app} ");
+    apps::bundle::search_dirs()
+        .iter()
+        .flat_map(|folder| std::fs::read_dir(folder).into_iter().flatten().flatten())
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.file_stem().is_some_and(|stem| {
+                let stem = stem.to_string_lossy();
+                stem == app || stem.starts_with(&prefix)
+            }) && path.extension().is_some_and(|extension| extension == "app")
+        })
+        .min_by_key(|path| path.as_os_str().len())
 }
 
 fn recently_closed() -> anyhow::Result<Vec<Closed>> {

@@ -1,6 +1,8 @@
 use backup::Backup;
 use serde::Serialize;
 
+use crate::tilde;
+
 #[derive(Serialize)]
 pub struct BackupSets {
     destination: Option<String>,
@@ -27,7 +29,7 @@ impl BackupSets {
                     .flat_map(|backup| backup.sets)
                     .map(|(name, set)| Set {
                         name,
-                        path: set.path,
+                        path: tilde::shorten(std::path::Path::new(&set.path)),
                         filters: set.filters,
                         receive_only: set.receive_only,
                     })

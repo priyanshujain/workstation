@@ -14,6 +14,7 @@ const QUIT: &str = "quit";
 const HOME: &str = "home";
 const FIXED_PAGES: [&str; 4] = [HOME, "system", "apps", "disk"];
 const JOB_PAGE: &str = "job-";
+const DISK_KIND_PAGE: &str = "disk-";
 const LONGEST_PAGE: usize = 256;
 
 #[derive(Default)]
@@ -56,7 +57,10 @@ pub fn is_page(page: &str) -> bool {
     let job = page
         .strip_prefix(JOB_PAGE)
         .is_some_and(|name| !name.is_empty() && !name.contains('/') && !name.starts_with('.'));
-    page.len() <= LONGEST_PAGE && (job || FIXED_PAGES.contains(&page))
+    let kind = page
+        .strip_prefix(DISK_KIND_PAGE)
+        .is_some_and(|name| !name.trim().is_empty() && !name.contains('/'));
+    page.len() <= LONGEST_PAGE && (job || kind || FIXED_PAGES.contains(&page))
 }
 
 fn remembered() -> PathBuf {

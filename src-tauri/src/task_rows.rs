@@ -10,6 +10,7 @@ const FAILED: &str = "failed";
 pub struct TaskRow {
     pub name: String,
     pub title: String,
+    description: Option<String>,
     pub phase: &'static str,
     pub since: Option<u64>,
     pub status: String,
@@ -72,6 +73,7 @@ impl TaskRow {
             interval: entry.task.interval,
             name: entry.name,
             title: entry.task.title,
+            description: entry.task.description,
             command: entry.task.command,
             phase,
             since,

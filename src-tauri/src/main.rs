@@ -1,4 +1,6 @@
 #[cfg(target_os = "macos")]
+mod app_icon;
+#[cfg(target_os = "macos")]
 mod app_inventory;
 #[cfg(target_os = "macos")]
 mod attention;
@@ -7,9 +9,15 @@ mod backup_sets;
 #[cfg(target_os = "macos")]
 mod commands;
 #[cfg(target_os = "macos")]
+mod disk_clean;
+#[cfg(target_os = "macos")]
+mod disk_kind;
+#[cfg(target_os = "macos")]
 mod disk_usage;
 #[cfg(target_os = "macos")]
 mod display_list;
+#[cfg(target_os = "macos")]
+mod merged_settings;
 #[cfg(target_os = "macos")]
 mod open_tabs;
 #[cfg(target_os = "macos")]
@@ -22,6 +30,8 @@ mod single_copy;
 mod system_info;
 #[cfg(target_os = "macos")]
 mod task_rows;
+#[cfg(target_os = "macos")]
+mod tilde;
 #[cfg(target_os = "macos")]
 mod tray;
 #[cfg(target_os = "macos")]
@@ -46,6 +56,7 @@ fn main() {
         .on_window_event(|_, event| {
             if let tauri::WindowEvent::Focused(true) = event {
                 system_info::SystemInfo::forget();
+                merged_settings::forget();
             }
         })
         .manage(window::RequestedPage::default())
@@ -57,6 +68,9 @@ fn main() {
             commands::action_items,
             commands::system_info,
             commands::app_inventory,
+            commands::app_icon,
+            commands::disk_kind,
+            commands::clean_disk,
             commands::open_tabs,
             commands::displays,
             commands::backup_sets,

@@ -6,6 +6,8 @@ use apps::bundle::{self, AppBundle};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::merged_settings::{self, Declared, MergedSettings};
+
 const ACTIVATION: &str = "/run/current-system/activate";
 const APP_STORE_CHECK: &str = "app-store-";
 
@@ -15,7 +17,7 @@ pub struct AppInventory {
     apps: Vec<InstalledApp>,
     default_apps: Vec<DefaultApp>,
     replaced: Vec<Replacement>,
-    merges: Vec<Merge>,
+    merges: Vec<MergedSettings>,
     problems: Vec<String>,
 }
 
@@ -23,6 +25,7 @@ pub struct AppInventory {
 #[serde(rename_all = "camelCase")]
 struct InstalledApp {
     name: String,
+    path: PathBuf,
     bundle_id: Option<String>,
     source: &'static str,
     detail: Option<String>,
@@ -38,13 +41,6 @@ struct DefaultApp {
 struct Replacement {
     from: String,
     to: String,
-}
-
-#[derive(Serialize, Deserialize)]
-struct Merge {
-    #[serde(skip_deserializing)]
-    name: String,
-    files: Vec<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -78,7 +74,7 @@ impl AppInventory {
                 .unwrap_or_else(|| id.to_string())
         };
         let rules: DefaultAppRules = config("default-apps.json", &mut problems);
-        let merges: BTreeMap<String, Merge> = config("merges.json", &mut problems);
+        let merges: BTreeMap<String, Declared> = config("merges.json", &mut problems);
         Self {
             apps: bundles
                 .iter()
@@ -93,10 +89,7 @@ impl AppInventory {
                     to: name_of(to),
                 })
                 .collect(),
-            merges: merges
-                .into_iter()
-                .map(|(name, merge)| Merge { name, ..merge })
-                .collect(),
+            merges: merged_settings::read(merges, &bundles),
             problems,
         }
     }
@@ -162,6 +155,7 @@ fn describe(app: &AppBundle, casks: &[Cask], checks: &BTreeMap<String, String>) 
     };
     InstalledApp {
         name: app.name.clone(),
+        path: app.path.clone(),
         bundle_id: app.bundle_id.clone(),
         source,
         detail,

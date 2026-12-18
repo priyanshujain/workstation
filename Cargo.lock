@@ -5924,6 +5924,8 @@ dependencies = [
  "anyhow",
  "apps",
  "backup",
+ "base64 0.22.1",
+ "block2",
  "dirs 6.0.0",
  "disk",
  "display",

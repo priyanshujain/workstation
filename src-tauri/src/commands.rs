@@ -4,9 +4,12 @@ use tauri::AppHandle;
 use updates::UpdatesReport;
 use worker::{Config, Places, Run};
 
+use crate::app_icon;
 use crate::app_inventory::AppInventory;
 use crate::attention::{self, Item};
 use crate::backup_sets::BackupSets;
+use crate::disk_clean::{self, CleanResult};
+use crate::disk_kind::{self, DiskKind};
 use crate::disk_usage::DiskUsage;
 use crate::display_list::Displays;
 use crate::open_tabs::OpenTabs;
@@ -51,6 +54,21 @@ pub fn system_info(app: AppHandle) -> SystemInfo {
 #[tauri::command(async)]
 pub fn app_inventory() -> AppInventory {
     AppInventory::read()
+}
+
+#[tauri::command(async)]
+pub fn app_icon(path: String, size: u32) -> Result<String, String> {
+    app_icon::data_url(&path, size)
+}
+
+#[tauri::command(async)]
+pub fn disk_kind(name: String) -> Result<DiskKind, String> {
+    disk_kind::read(&name)
+}
+
+#[tauri::command(async)]
+pub fn clean_disk(app: AppHandle, kind: String, paths: Vec<String>) -> Result<CleanResult, String> {
+    disk_clean::run(&app, &kind, paths)
 }
 
 #[tauri::command(async)]

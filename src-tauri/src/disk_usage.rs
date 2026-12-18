@@ -49,7 +49,7 @@ pub struct Amount {
 }
 
 impl Amount {
-    fn new(bytes: u64) -> Self {
+    pub fn new(bytes: u64) -> Self {
         Self {
             bytes,
             text: format_size(bytes),
