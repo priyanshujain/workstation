@@ -1,7 +1,9 @@
-import { card, heading, link, make, quiet } from './elements.js'
+import { card, heading, icon, link, make } from './elements.js'
 import { diskUsage } from './host.js'
 
 const COLOURED_KINDS = 5
+
+export const VERDICTS = { safe: 'Safe', refetch: 'Downloads again', keep: 'Keep', system: 'System', unknown: 'Unknown' }
 
 let section
 let go
@@ -30,12 +32,14 @@ function bar(space, kinds) {
 }
 
 function kindRow(kind, index) {
-  const node = make('div', 'row kind')
+  const node = make('button', 'row kind link')
+  node.type = 'button'
   const swatch = make('i', 'swatch')
   swatch.dataset.slot = slotOf(index)
-  const verdict = make('span', 'verdict', kind.verdict)
+  const verdict = make('span', 'verdict', VERDICTS[kind.verdict] ?? kind.verdict)
   verdict.dataset.verdict = kind.verdict
-  node.append(swatch, make('span', 'label', kind.name), verdict, make('span', 'value amount', kind.size.text))
+  node.append(swatch, make('span', 'label', kind.name), verdict, make('span', 'value amount', kind.size.text), icon('chevron', 'chevron'))
+  node.addEventListener('click', () => go(`disk-${kind.name}`))
   return node
 }
 
@@ -72,7 +76,6 @@ export const diskPage = {
     section.replaceChildren(
       overview(space, measurement, kinds),
       ...(kinds.length ? [heading('By Kind'), card(...kinds.map(kindRow))] : []),
-      quiet('Run wsctl disk clean in a terminal to free what is safe.'),
       heading('Measurement'),
       card(link('Measured by', 'Disk job', () => go('job-disk'))),
     )

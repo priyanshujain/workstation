@@ -1,13 +1,12 @@
 import { backupExtras } from './backup-job.js'
 import { displaysExtras } from './displays-job.js'
-import { badge, card, code, heading, icon, link, make, quiet, row, setLabel, setText } from './elements.js'
+import { badge, card, code, heading, link, make, quiet, row, setLabel, setText } from './elements.js'
 import { runHistory } from './host.js'
-import { OUTCOME_WORDS, jobNamed, openLog, outcomeOf, presentation, run } from './jobs.js'
+import { jobNamed, openLog, presentation, run } from './jobs.js'
+import { runHistoryView } from './run-history.js'
 import { tabsExtras } from './tabs-job.js'
-import { ago, span, when } from './time-text.js'
 import { updatesExtras } from './updates-job.js'
 
-const SHORT_HISTORY = 3
 const EXTRAS_EVERY_MS = 60000
 const PLAIN_ARGUMENT = /^[\w@%+=:,./-]+$/
 
@@ -42,8 +41,9 @@ function heroParts(name) {
   const node = make('div', 'card hero')
   const who = make('span', 'who')
   const title = make('strong')
-  const status = make('small')
-  who.append(title, status)
+  const description = make('span', 'description')
+  const status = make('small', 'status')
+  who.append(title, description, status)
   const actions = make('span', 'actions')
   const log = make('button', 'pill', 'Show Log')
   log.type = 'button'
@@ -55,61 +55,36 @@ function heroParts(name) {
   const [glyph, colour] = looksOf(name)
   node.append(badge(glyph, colour, 'badge large'), who, actions)
   const message = make('p', 'message')
-  return { node, title, status, log, runButton, message }
-}
-
-const OUTCOME_ICONS = { succeeded: 'check', stopped: 'stop', failed: 'cross' }
-
-function historyRow(entry) {
-  const outcome = outcomeOf(entry)
-  const node = make('div', 'row run')
-  node.dataset.outcome = outcome
-  const label = make('span', 'label', OUTCOME_WORDS[outcome])
-  label.append(make('small', null, `${when(entry.started)}, took ${span(Math.max(0, entry.finished - entry.started))}`))
-  if (entry.message && outcome === 'failed') label.append(make('small', 'message', entry.message))
-  node.append(icon(OUTCOME_ICONS[outcome], 'outcome'), label, make('span', 'value', ago(entry.finished)))
-  return node
+  return { node, title, description, status, log, runButton, message }
 }
 
 export function jobPage(name, go) {
   let hero
-  let historyCard
-  let historyFoot
+  let history
   let extras
   let holder
   let schedule = ''
   let moment = ''
   let extrasMoment = ''
   let extrasAt = 0
-  let showAll = false
   let runs = []
-
-  function drawHistory() {
-    if (!runs.length) {
-      historyCard.replaceChildren(quiet('No runs recorded yet.'))
-      historyFoot.hidden = true
-      return
-    }
-    historyCard.replaceChildren(...(showAll ? runs : runs.slice(0, SHORT_HISTORY)).map(historyRow))
-    historyFoot.hidden = runs.length <= SHORT_HISTORY
-    setText(historyFoot, showAll ? 'Show Fewer' : `Show All ${runs.length} Runs`)
-  }
 
   async function loadHistory() {
     try {
       runs = await runHistory(name)
+      history.show(runs, jobNamed(name))
     } catch (problem) {
       runs = []
-      historyCard.replaceChildren(quiet(String(problem)))
-      return
+      history.problem(String(problem))
     }
-    drawHistory()
   }
 
   function drawHeader(job) {
     const view = presentation(job)
     setText(hero.title, job.title)
     setText(hero.status, view.status)
+    setText(hero.description, job.description ?? '')
+    hero.description.hidden = !job.description
     hero.node.dataset.phase = view.phase
     setText(hero.runButton, view.runLabel)
     hero.runButton.disabled = !view.canRun
@@ -131,16 +106,8 @@ export function jobPage(name, go) {
     mount(section) {
       hero = heroParts(name)
       hero.scheduleCard = card()
-      historyCard = card()
-      historyCard.classList.add('history')
-      historyFoot = make('button', 'inline-link more')
-      historyFoot.type = 'button'
-      historyFoot.hidden = true
-      historyFoot.addEventListener('click', () => {
-        showAll = !showAll
-        drawHistory()
-      })
-      section.append(hero.node, hero.message, heading('Schedule'), hero.scheduleCard, heading('History'), historyCard, historyFoot)
+      history = runHistoryView()
+      section.append(hero.node, hero.message, heading('Schedule'), hero.scheduleCard, heading('History'), ...history.nodes)
       const extra = EXTRAS[name]?.(go)
       if (extra) {
         holder = make('div', 'extras')

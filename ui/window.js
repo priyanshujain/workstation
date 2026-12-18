@@ -1,4 +1,5 @@
 import { appsPage } from './apps-page.js'
+import { diskKindPage } from './disk-kind-page.js'
 import { diskPage } from './disk-page.js'
 import { badge, element, make, setText } from './elements.js'
 import { homePage, urgentItems } from './home-page.js'
@@ -29,7 +30,9 @@ let trail = []
 let at = -1
 let current = null
 
-const pageTitle = (id) => pages.get(id)?.title ?? allJobs().find((job) => `job-${job.name}` === id)?.title ?? 'Home'
+const KIND_PAGE = 'disk-'
+const pageTitle = (id) => pages.get(id)?.title ?? allJobs().find((job) => `job-${job.name}` === id)?.title ?? (id.startsWith(KIND_PAGE) ? id.slice(KIND_PAGE.length) : 'Home')
+const sidebarFor = (id) => (id.startsWith(KIND_PAGE) ? 'disk' : id)
 
 function link(id, label, glyph, colour) {
   const node = make('button', 'page-link')
@@ -48,6 +51,7 @@ function pageFor(id) {
     const page = jobPage(name, go)
     pages.set(id, page)
   }
+  if (!pages.has(id) && id.startsWith(KIND_PAGE) && id.length > KIND_PAGE.length) pages.set(id, diskKindPage(id.slice(KIND_PAGE.length)))
   return pages.get(id) ?? null
 }
 
@@ -84,7 +88,7 @@ function present(id, remember) {
   setText(title, pageTitle(page.id))
   document.title = `${pageTitle(page.id)}, Workstation Settings`
   for (const [linkId, node] of links) {
-    if (linkId === page.id) node.setAttribute('aria-current', 'page')
+    if (linkId === sidebarFor(page.id)) node.setAttribute('aria-current', 'page')
     else node.removeAttribute('aria-current')
   }
   back.disabled = at <= 0
@@ -137,7 +141,7 @@ function drawJobLinks() {
         return link(`job-${job.name}`, job.title, glyph, colour)
       }),
     )
-    if (current) links.get(current.id)?.setAttribute('aria-current', 'page')
+    if (current) links.get(sidebarFor(current.id))?.setAttribute('aria-current', 'page')
     filter()
   }
   for (const job of jobs) links.get(`job-${job.name}`).dataset.phase = job.phase
@@ -153,7 +157,7 @@ function drawHomeMark() {
 
 function moveSelection(by) {
   const visible = [...nav.querySelectorAll('.page-link:not([hidden])')]
-  const index = visible.indexOf(links.get(current?.id))
+  const index = visible.indexOf(links.get(current && sidebarFor(current.id)))
   const next = visible[Math.min(visible.length - 1, Math.max(0, index + by))]
   if (!next) return
   go(next.dataset.page)
@@ -186,7 +190,7 @@ async function tick(finished) {
   if (document.hidden || !current) return finished
   await refreshJobs()
   const now = finishedMoments()
-  const due = (page) => now !== finished || Date.now() - (lastRefresh.get(page.id) ?? 0) >= page.every
+  const due = (page) => page.every !== null && (now !== finished || Date.now() - (lastRefresh.get(page.id) ?? 0) >= page.every)
   for (const page of new Set([current, homePage])) if (due(page)) refresh(page)
   drawHomeMark()
   return now

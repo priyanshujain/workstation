@@ -1,4 +1,5 @@
-import { card, heading, make, quiet, row } from './elements.js'
+import { appImage } from './app-icons.js'
+import { badge, card, heading, icon, make, quiet, row } from './elements.js'
 import { appInventory } from './host.js'
 
 const SOURCES = [
@@ -18,6 +19,7 @@ let shown = ''
 function appRow(app) {
   const node = row(app.name, app.detail, app.bundleId)
   node.classList.add('app')
+  node.prepend(appImage(app.path, 28))
   return node
 }
 
@@ -25,7 +27,7 @@ function sources(apps) {
   return SOURCES.flatMap(([source, title, note]) => {
     const matching = apps.filter((app) => app.source === source)
     if (!matching.length) return []
-    const header = heading(`${title}`)
+    const header = heading(title)
     header.append(make('span', 'count', String(matching.length)))
     return [header, ...(note ? [quiet(note)] : []), card(...matching.map(appRow))]
   })
@@ -38,22 +40,48 @@ function typeList(types) {
 
 function defaults(inventory) {
   if (!inventory.defaultApps.length && !inventory.replaced.length) return []
+  const byName = new Map(inventory.apps.map((app) => [app.name, app.path]))
+  const withIcon = (node, name) => {
+    node.classList.add('app')
+    node.prepend(appImage(byName.get(name), 28))
+    return node
+  }
   return [
     heading('Default Apps'),
     card(
-      ...inventory.defaultApps.map((group) => row(group.app, `${group.types.length} ${group.types.length === 1 ? 'type' : 'types'}`, typeList(group.types))),
-      ...inventory.replaced.map((swap) => row(swap.from, swap.to, 'Always replaced')),
+      ...inventory.defaultApps.map((group) => withIcon(row(group.app, `${group.types.length} ${group.types.length === 1 ? 'type' : 'types'}`, typeList(group.types)), group.app)),
+      ...inventory.replaced.map((swap) => withIcon(row(swap.from, swap.to, 'Always replaced'), swap.from)),
     ),
   ]
 }
 
+function fileRow(file) {
+  const node = make('div', 'row merged-file')
+  const slash = file.path.lastIndexOf('/')
+  const label = make('span', 'label', file.path.slice(slash + 1))
+  label.append(make('small', null, file.path.slice(0, slash)))
+  node.append(label)
+  if (file.found) node.append(icon('check', 'found'))
+  else node.append(make('span', 'state', 'Not found'))
+  node.title = file.found ? 'The file exists' : 'The app has not written this file yet'
+  return node
+}
+
+function mergeCard(merge) {
+  const head = make('div', 'row merge-head')
+  head.append(merge.app ? appImage(merge.app.path, 32) : badge('settings', 'gray', 'badge medium'))
+  const who = make('span', 'label', merge.app?.name ?? merge.name)
+  const files = merge.files.length === 1 ? '1 file' : `${merge.files.length} files`
+  who.append(make('small', null, merge.app && merge.app.name.toLowerCase() !== merge.name ? `${merge.name}, ${files}` : files))
+  head.append(who)
+  return card(head, ...merge.files.map(fileRow))
+}
+
 function merges(inventory) {
   if (!inventory.merges.length) return []
-  return [
-    heading('Merged App Settings'),
-    quiet('Workstation merges these settings into the live files on every apply.'),
-    card(...inventory.merges.map((merge) => row(merge.name, `${merge.files.length} ${merge.files.length === 1 ? 'file' : 'files'}`, merge.files.join(', ')))),
-  ]
+  const stack = make('div', 'card-stack')
+  stack.append(...inventory.merges.map(mergeCard))
+  return [heading('Merged App Settings'), quiet('Apps write these files themselves. Workstation merges the declared settings back in on every apply.'), stack]
 }
 
 export const appsPage = {

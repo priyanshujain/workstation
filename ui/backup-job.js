@@ -1,4 +1,4 @@
-import { card, code, heading, make, quiet, row } from './elements.js'
+import { card, heading, make, quiet, row } from './elements.js'
 import { backupSets } from './host.js'
 import { OUTCOME_WORDS, outcomeOf } from './jobs.js'
 import { ago, span, when } from './time-text.js'
@@ -6,7 +6,7 @@ import { ago, span, when } from './time-text.js'
 function setRow(set) {
   const node = make('div', 'row stacked')
   const label = make('span', 'label', set.name)
-  label.append(code(set.path))
+  label.append(make('small', 'mono', set.path))
   if (set.filters.length) label.append(make('small', null, `Filters: ${set.filters.join(', ')}`))
   node.append(label, make('span', 'value', set.receiveOnly ? 'Received only' : 'Backed up'))
   return node
