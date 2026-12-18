@@ -6,6 +6,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 
+pub const UNASSIGNABLE: &[&str] = &["public.data", "public.item", "public.content"];
+
 type Id = *mut c_void;
 type Sel = *const c_void;
 
@@ -90,6 +92,32 @@ fn content_type(identifier: &str) -> Id {
 
 pub fn knows(identifier: &str) -> bool {
     !content_type(identifier).is_null()
+}
+
+pub fn description(identifier: &str) -> Option<String> {
+    let found = content_type(identifier);
+    if found.is_null() {
+        return None;
+    }
+    let own = rust_string(send(found, "localizedDescription"))?;
+    let inherited = supertypes(found)
+        .into_iter()
+        .any(|parent| rust_string(send(parent, "localizedDescription")).as_deref() == Some(&own));
+    (!inherited).then_some(own)
+}
+
+fn supertypes(found: Id) -> Vec<Id> {
+    let all = send(send(found, "supertypes"), "allObjects");
+    if all.is_null() {
+        return Vec::new();
+    }
+    let count: unsafe extern "C" fn(Id, Sel) -> usize =
+        unsafe { std::mem::transmute(objc_msgSend as *const ()) };
+    let at: unsafe extern "C" fn(Id, Sel, usize) -> Id =
+        unsafe { std::mem::transmute(objc_msgSend as *const ()) };
+    (0..unsafe { count(all, sel("count")) })
+        .map(|index| unsafe { at(all, sel("objectAtIndex:"), index) })
+        .collect()
 }
 
 pub fn type_for_extension(extension: &str) -> Option<String> {

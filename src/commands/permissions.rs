@@ -7,7 +7,7 @@ use anyhow::{Context, Result, bail, ensure};
 use serde::Deserialize;
 use wsctl_core::privilege::confirm;
 
-use super::default_apps::workspace;
+use apps::launch_services;
 
 const SYSTEM_STORE: &str = "/Library/Application Support/com.apple.TCC/TCC.db";
 const LOCAL_NETWORK: &str = "/Library/Preferences/com.apple.networkextension.plist";
@@ -114,7 +114,7 @@ fn gone(client: &str, is_path: bool) -> bool {
         return matches!(Path::new(client).try_exists(), Ok(false));
     }
     !client.starts_with("com.apple.")
-        && !workspace::app_path(client).is_some_and(|path| path.exists())
+        && !launch_services::app_path(client).is_some_and(|path| path.exists())
 }
 
 fn local_network() -> Result<BTreeSet<String>> {

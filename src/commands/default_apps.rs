@@ -2,13 +2,10 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use anyhow::{Context, Result};
+use apps::launch_services;
 use console::style;
 use serde::Deserialize;
 use wsctl_core::privilege::confirm;
-
-pub mod workspace;
-
-const UNASSIGNABLE: &[&str] = &["public.data", "public.item", "public.content"];
 
 #[derive(Deserialize)]
 struct Rules {
@@ -50,7 +47,7 @@ fn content_type(key: &str) -> Option<String> {
     if key.contains('.') {
         Some(key.to_string())
     } else {
-        workspace::type_for_extension(key)
+        launch_services::type_for_extension(key)
     }
 }
 
@@ -59,7 +56,7 @@ fn same_app(a: &str, b: &str) -> bool {
 }
 
 fn declared_types(bundle_id: &str) -> Result<Vec<String>> {
-    let Some(app) = workspace::app_path(bundle_id) else {
+    let Some(app) = launch_services::app_path(bundle_id) else {
         return Ok(Vec::new());
     };
     let info = plist::Value::from_file(app.join("Contents/Info.plist"))
@@ -89,7 +86,7 @@ fn declared_types(bundle_id: &str) -> Result<Vec<String>> {
             strings(document, "CFBundleTypeExtensions")
                 .iter()
                 .filter(|e| *e != "*")
-                .filter_map(|e| workspace::type_for_extension(e)),
+                .filter_map(|e| launch_services::type_for_extension(e)),
         );
     }
     Ok(types)
@@ -102,7 +99,7 @@ pub fn report() -> Result<Option<Report>> {
     let mut wanted = BTreeMap::new();
     for (from, to) in &rules.replace {
         for declared in declared_types(from)? {
-            if workspace::handler(&declared).is_some_and(|h| same_app(&h, from)) {
+            if launch_services::handler(&declared).is_some_and(|h| same_app(&h, from)) {
                 wanted.insert(declared.clone(), (to.clone(), declared));
             }
         }
@@ -110,7 +107,7 @@ pub fn report() -> Result<Option<Report>> {
     let mut unmapped = Vec::new();
     for (key, app) in &rules.types {
         match content_type(key) {
-            Some(found) if !workspace::knows(&found) => {
+            Some(found) if !launch_services::knows(&found) => {
                 unmapped.push(format!("macOS does not know {found}"))
             }
             Some(found) => {
@@ -124,7 +121,7 @@ pub fn report() -> Result<Option<Report>> {
             None => unmapped.push(format!("macOS has no content type for .{key}")),
         }
     }
-    for base in UNASSIGNABLE {
+    for base in launch_services::UNASSIGNABLE {
         if wanted.remove(*base).is_some() {
             unmapped.push(format!("macOS will not reassign {base}"));
         }
@@ -132,7 +129,7 @@ pub fn report() -> Result<Option<Report>> {
     let mismatches = wanted
         .iter()
         .filter_map(|(found, (app, label))| {
-            let current = workspace::handler(found);
+            let current = launch_services::handler(found);
             let matches = current.as_deref().is_some_and(|c| same_app(c, app));
             (!matches).then(|| Mismatch {
                 content_type: found.clone(),
@@ -176,9 +173,9 @@ pub fn run(yes: bool) -> Result<()> {
         return Ok(());
     }
     for mismatch in &report.mismatches {
-        match workspace::set_handler(&mismatch.content_type, &mismatch.wanted) {
+        match launch_services::set_handler(&mismatch.content_type, &mismatch.wanted) {
             Ok(())
-                if workspace::handler(&mismatch.content_type)
+                if launch_services::handler(&mismatch.content_type)
                     .is_some_and(|h| same_app(&h, &mismatch.wanted)) =>
             {
                 println!("{} {}", style("✓").green(), mismatch.label);
