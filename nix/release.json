@@ -1,14 +1,14 @@
 {
   "version": "0.1.5",
   "wsctl": {
-    "aarch64-apple-darwin": "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-    "x86_64-apple-darwin": "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-    "x86_64-unknown-linux-gnu": "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-    "aarch64-unknown-linux-gnu": "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+    "aarch64-apple-darwin": "sha256-LcXQKiS/IjIYtcsZ9n80ooI7EWhDaFpt8Dw05OyotUw=",
+    "aarch64-unknown-linux-gnu": "sha256-4O49TbYYxalqXMTYUa3fTxURkc72VhM4n1aTwdAzSS4=",
+    "x86_64-apple-darwin": "sha256-2u4a0OQiI7Si6kZcPEonSMFOe9Sxb5Xq+0OrfBdEiZk=",
+    "x86_64-unknown-linux-gnu": "sha256-PI5IFKG72NdLOH1grgVinjzLu4P3ujk3chyGIWjJF6w="
   },
   "clipsync": {
-    "aarch64-apple-darwin": "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-    "x86_64-unknown-linux-gnu": "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-    "aarch64-unknown-linux-gnu": "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+    "aarch64-apple-darwin": "sha256-DtnkhqRKlwUQPscmFgJ2Xp5sClShWQeHrwDZHXWN/Sw=",
+    "aarch64-unknown-linux-gnu": "sha256-qN0glagWR1hnTDOwVrnSpqXTSYJ+rB9AkohbYYiFFaQ=",
+    "x86_64-unknown-linux-gnu": "sha256-5bm3/DKl17FDGc6UzL1TAVl9ciwdOUfQsW3FB6ZOogQ="
   }
 }
