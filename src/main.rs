@@ -175,6 +175,7 @@ fn main() -> anyhow::Result<()> {
             Some(TabsCommand::Record) => commands::tabs::record()?,
         },
         Commands::Worker => commands::tasks::work()?,
+        Commands::Serve => commands::serve::run(),
         Commands::Agents { sub } => match sub {
             None => commands::agents::list()?,
             Some(AgentsCommand::Leftovers) => commands::agents::leftovers()?,

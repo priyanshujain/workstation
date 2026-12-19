@@ -208,6 +208,10 @@ pub enum Commands {
     #[command(hide = true)]
     Worker,
 
+    /// Answer the Workstation app on another machine, over standard input and output
+    #[command(hide = true)]
+    Serve,
+
     /// Running coding agents, the processes they orphaned and the clones they left
     Agents {
         #[command(subcommand)]
