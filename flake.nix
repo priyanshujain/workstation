@@ -21,18 +21,25 @@
     {
       packages = forAll (pkgs:
         let
-          wsctl = pkgs.callPackage ./nix/package.nix {
-            src = self;
-            switcher =
-              if pkgs.stdenv.hostPlatform.isDarwin
-              then nix-darwin.packages.${pkgs.stdenv.hostPlatform.system}.darwin-rebuild
-              else system-manager.packages.${pkgs.stdenv.hostPlatform.system}.default;
-          };
+          switcher =
+            if pkgs.stdenv.hostPlatform.isDarwin
+            then nix-darwin.packages.${pkgs.stdenv.hostPlatform.system}.darwin-rebuild
+            else system-manager.packages.${pkgs.stdenv.hostPlatform.system}.default;
+          released = name: (pkgs.callPackage ./nix/release-file.nix { inherit name; }).available;
+          wsctl-source = pkgs.callPackage ./nix/package.nix { src = self; inherit switcher; };
+          clipboard-source = pkgs.callPackage ./nix/clipboard.nix { };
+          wsctl =
+            if released "wsctl"
+            then pkgs.callPackage ./nix/wsctl-release.nix { inherit switcher; }
+            else wsctl-source;
         in
         {
-          inherit wsctl;
+          inherit wsctl wsctl-source clipboard-source;
           default = wsctl;
-          clipboard = pkgs.callPackage ./nix/clipboard.nix { };
+          clipboard =
+            if released "clipsync"
+            then pkgs.callPackage ./nix/clipboard-release.nix { }
+            else clipboard-source;
           remote-docker = pkgs.callPackage ./nix/remote-docker.nix { };
         } // nixpkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isDarwin {
           workstation-app = pkgs.callPackage ./nix/app.nix { src = self; inherit wsctl; };
