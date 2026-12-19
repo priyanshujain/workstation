@@ -23,6 +23,7 @@ pub struct PackageInventory {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Package {
+    key: String,
     name: String,
     is_app: bool,
     icon: Option<PathBuf>,
@@ -101,6 +102,7 @@ fn packages(
     declared: Option<&DeclaredPackages>,
 ) -> Vec<Package> {
     let package = |name: &str, source, detail: &str| Package {
+        key: format!("package:{name}"),
         name: name.to_string(),
         is_app: false,
         icon: None,
@@ -131,6 +133,7 @@ fn home_apps() -> Vec<Package> {
     desktop_apps::from_home_manager()
         .into_iter()
         .map(|app| Package {
+            key: format!("desktop:{}", app.name),
             name: app.name,
             is_app: true,
             icon: app.icon,

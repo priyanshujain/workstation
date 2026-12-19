@@ -17,6 +17,8 @@ mod display_list;
 pub mod merged_settings;
 mod open_tabs;
 #[cfg(not(target_os = "macos"))]
+mod package_detail;
+#[cfg(not(target_os = "macos"))]
 mod package_inventory;
 mod pending_updates;
 mod remembered;

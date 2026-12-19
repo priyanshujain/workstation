@@ -14,7 +14,9 @@ const LARGEST_ICON: u64 = 4 << 20;
 pub struct DesktopApp {
     pub name: String,
     pub icon: Option<PathBuf>,
-    file: PathBuf,
+    pub comment: Option<String>,
+    pub command: Option<String>,
+    pub file: PathBuf,
 }
 
 pub fn from_home_manager() -> Vec<DesktopApp> {
@@ -94,17 +96,26 @@ fn installed_in(share: &Path) -> Vec<DesktopApp> {
         .into_iter()
         .filter_map(|file| {
             let entry = std::fs::read_to_string(&file).ok()?;
-            let (name, icon) = shown_entry(&entry)?;
+            let entry = shown_entry(&entry)?;
             Some(DesktopApp {
-                name,
-                icon: icon.and_then(|icon| icon_file(share, &icon)),
+                name: entry.name,
+                icon: entry.icon.and_then(|icon| icon_file(share, &icon)),
+                comment: entry.comment,
+                command: entry.command,
                 file,
             })
         })
         .collect()
 }
 
-fn shown_entry(entry: &str) -> Option<(String, Option<String>)> {
+struct Entry {
+    name: String,
+    icon: Option<String>,
+    comment: Option<String>,
+    command: Option<String>,
+}
+
+fn shown_entry(entry: &str) -> Option<Entry> {
     let section = entry.split("[Desktop Entry]").nth(1)?;
     let value = |key: &str| {
         section
@@ -117,7 +128,12 @@ fn shown_entry(entry: &str) -> Option<(String, Option<String>)> {
     if value("NoDisplay").as_deref() == Some("true") {
         return None;
     }
-    Some((value("Name")?, value("Icon")))
+    Some(Entry {
+        name: value("Name")?,
+        icon: value("Icon"),
+        comment: value("Comment"),
+        command: value("Exec"),
+    })
 }
 
 fn icon_file(share: &Path, icon: &str) -> Option<PathBuf> {
@@ -187,9 +203,13 @@ mod tests {
 
         assert!(found.ends_with("128x128/apps/zed.png"), "{found:?}");
         assert!(shown_entry("[Desktop Entry]\nName=Portal\nNoDisplay=true\n").is_none());
+        let zed =
+            shown_entry("[Desktop Entry]\nName=Zed\nIcon=zed\n[Desktop Action x]\nComment=New\n")
+                .unwrap();
         assert_eq!(
-            shown_entry("[Desktop Entry]\nName=Zed\nIcon=zed\n[Desktop Action x]\nName=New\n"),
-            Some(("Zed".into(), Some("zed".into())))
+            (zed.name.as_str(), zed.icon.as_deref()),
+            ("Zed", Some("zed"))
         );
+        assert_eq!(zed.comment, None);
     }
 }

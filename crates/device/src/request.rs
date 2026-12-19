@@ -128,6 +128,7 @@ mod apps {
 #[cfg(not(target_os = "macos"))]
 mod apps {
     use crate::desktop_apps;
+    use crate::package_detail::{self, PackageDetail};
     use crate::package_inventory::PackageInventory;
 
     const MACOS_ONLY: &str = "only macOS devices report this";
@@ -140,8 +141,8 @@ mod apps {
         desktop_apps::data_url(path)
     }
 
-    pub fn detail(_key: &str) -> Result<(), String> {
-        Err(MACOS_ONLY.into())
+    pub fn detail(key: &str) -> Result<PackageDetail, String> {
+        package_detail::read(key)
     }
 
     pub fn displays() -> Result<(), String> {

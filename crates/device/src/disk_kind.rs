@@ -2,10 +2,10 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use disk::candidates::{self, Candidate};
-use disk::cleanup::Target;
+use disk::cleanup::{CleanAction, Target, idle_children_with};
 use disk::conventions::{Kind, Recovery};
 use disk::liveness::Liveness;
-use disk::offers::LOG_IDLE_DAYS;
+use disk::offers::{DOCKER_BUILD_CACHE_ID, LOG_IDLE_DAYS, NIX_GARBAGE_ID};
 use disk::report::{self, Report};
 use disk::summary::{self, Line};
 use serde::Serialize;
@@ -25,7 +25,6 @@ pub struct DiskKind {
     notes: Vec<String>,
     paths: Vec<KindPath>,
     ready: Amount,
-    ready_is_most: bool,
 }
 
 #[derive(Serialize)]
@@ -41,6 +40,8 @@ struct KindPath {
     shown: String,
     label: String,
     size: Amount,
+    #[serde(skip)]
+    frees: u64,
     last_used: Option<i64>,
     state: &'static str,
     reason: Option<String>,
@@ -84,7 +85,32 @@ impl Snapshot {
             })
             .collect();
         paths.sort_by_key(|(_, _, size, _)| std::cmp::Reverse(*size));
+        if let Some(id) = command_of(&self.line.name) {
+            paths.push((self.line.name.clone(), id.into(), self.line.size, None));
+        }
         paths
+    }
+}
+
+fn command_of(line: &str) -> Option<&'static str> {
+    match line {
+        summary::NIX_GARBAGE => Some(NIX_GARBAGE_ID),
+        summary::DOCKER_BUILD_CACHE => Some(DOCKER_BUILD_CACHE_ID),
+        _ => None,
+    }
+}
+
+pub fn is_command(path: &Path) -> bool {
+    [NIX_GARBAGE_ID, DOCKER_BUILD_CACHE_ID]
+        .iter()
+        .any(|id| path.as_os_str() == *id)
+}
+
+pub fn measured_with(kind: &str) -> &str {
+    match kind {
+        summary::NIX_GARBAGE => Kind::Nix.label(),
+        summary::DOCKER_BUILD_CACHE => Kind::AppData.label(),
+        _ => kind,
     }
 }
 
@@ -106,13 +132,26 @@ pub fn read(name: &str) -> Result<DiskKind, String> {
         .listed()
         .into_iter()
         .map(|(label, path, size, last_used)| {
-            let (state, reason) = if snapshot.is_safe() {
+            let (mut state, mut reason) = if snapshot.is_safe() {
                 readiness(&candidates, &roots, &path, &closed, &live)
             } else {
                 ("kept", None)
             };
+            let frees = match state {
+                "ready" => idle_bytes(&candidates, &roots, &path, &live).unwrap_or(size),
+                _ => 0,
+            };
+            if state == "ready" && frees == 0 && size > 0 {
+                state = "recent";
+                reason = Some(format!("Nothing here is older than {LOG_IDLE_DAYS} days."));
+            }
             KindPath {
-                shown: tilde::shorten(&path),
+                frees,
+                shown: if is_command(&path) {
+                    String::new()
+                } else {
+                    tilde::shorten(&path)
+                },
                 label,
                 size: Amount::new(size),
                 last_used,
@@ -122,15 +161,10 @@ pub fn read(name: &str) -> Result<DiskKind, String> {
             }
         })
         .collect();
-    let ready = paths
-        .iter()
-        .filter(|path| path.state == "ready")
-        .map(|path| path.size.bytes)
-        .sum();
+    let ready = paths.iter().map(|path| path.frees).sum();
     let line = snapshot.line;
     Ok(DiskKind {
         ready: Amount::new(ready),
-        ready_is_most: idle_note(&line.name).is_some(),
         verdict: line.recovery.label(),
         size: Amount::new(line.size),
         comes_back: comes_back(&line.name, line.recovery),
@@ -157,6 +191,28 @@ pub fn read(name: &str) -> Result<DiskKind, String> {
     })
 }
 
+fn idle_bytes(
+    candidates: &[Candidate],
+    roots: &[Option<PathBuf>],
+    path: &Path,
+    live: &Liveness,
+) -> Option<u64> {
+    let canonical = path.canonicalize().ok()?;
+    let index = roots
+        .iter()
+        .position(|root| root.as_ref() == Some(&canonical))?;
+    let CleanAction::RemoveIdleChildren { dir, idle_days } = candidates[index].target.action()
+    else {
+        return None;
+    };
+    Some(
+        idle_children_with(dir, *idle_days, live)
+            .into_iter()
+            .map(|(_, bytes)| bytes)
+            .sum(),
+    )
+}
+
 pub fn readiness(
     candidates: &[Candidate],
     roots: &[Option<PathBuf>],
@@ -164,7 +220,7 @@ pub fn readiness(
     closed: &[PathBuf],
     live: &Liveness,
 ) -> (&'static str, Option<String>) {
-    if !path.exists() {
+    if !is_command(path) && !path.exists() {
         return ("gone", None);
     }
     match candidates::inspect(
@@ -198,6 +254,9 @@ fn not_offered(error: &str) -> String {
 }
 
 pub fn comes_back(name: &str, recovery: Recovery) -> String {
+    if name == summary::DOCKER_BUILD_CACHE {
+        return "Docker builds it again, so the next image builds are slower.".into();
+    }
     let kind = Kind::from_label(name);
     let sentence = match kind {
         Some(Kind::Logs) => "Apps write new logs as they run.",

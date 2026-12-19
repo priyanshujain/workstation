@@ -144,7 +144,7 @@ pub fn clean(
         &disk::projects::default_roots(),
         disk::projects::MAX_DEPTH,
         false,
-        &[kind.to_string()],
+        &[disk_kind::measured_with(kind).to_string()],
     );
     Ok(result)
 }
@@ -183,6 +183,9 @@ fn shortened(paths: &[String]) -> Vec<String> {
 }
 
 fn is_among(path: &str, candidates: &[Candidate]) -> bool {
+    if disk_kind::is_command(Path::new(path)) {
+        return candidates.iter().any(|candidate| candidate.id == path);
+    }
     let canonical = |path: &Path| path.canonicalize().ok();
     let wanted = canonical(Path::new(path));
     wanted.is_some()
@@ -235,16 +238,17 @@ fn requested(
             wanted.push(path);
         }
     }
-    Ok(wanted
-        .into_iter()
-        .partition(|path| Path::new(path).symlink_metadata().is_ok()))
+    Ok(wanted.into_iter().partition(|path| {
+        let path = Path::new(path);
+        disk_kind::is_command(path) || path.symlink_metadata().is_ok()
+    }))
 }
 
 fn shown(candidate: &Candidate) -> String {
     candidate
         .target
         .path()
-        .map_or_else(|| candidate.id.clone(), tilde::shorten)
+        .map_or_else(|| candidate.target.name.replace(" > ", " "), tilde::shorten)
 }
 
 fn count(number: usize, noun: &str) -> String {
@@ -257,6 +261,7 @@ fn count(number: usize, noun: &str) -> String {
 fn noun(candidate: &Candidate) -> &'static str {
     match candidate.target.action() {
         CleanAction::RemoveFile(_) => "file",
+        CleanAction::RunCommand(_, _) => "item",
         _ => "folder",
     }
 }
@@ -277,6 +282,12 @@ fn what_happens(kind: &str, ready: &[Candidate]) -> String {
     let one = ready.len() == 1;
     if let [CleanAction::RemoveIdleChildren { idle_days, .. }, ..] = actions[..] {
         return format!("Only entries untouched for {idle_days} days are deleted.");
+    }
+    if let [CleanAction::RunCommand(command, arguments)] = actions[..] {
+        return format!("Runs {command} {}", arguments.join(" "))
+            .trim_end()
+            .to_string()
+            + ".";
     }
     if kind == Kind::Trash.label() {
         return "The Trash is emptied.".into();
