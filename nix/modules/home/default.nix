@@ -40,9 +40,11 @@ let
 in
 {
   options.services.workstation = {
+    fromSource = lib.mkEnableOption "building wsctl and the app from the locked commit instead of the last release";
+
     package = lib.mkOption {
       type = lib.types.package;
-      default = packages.wsctl;
+      default = if cfg.fromSource then packages.wsctl-source else packages.wsctl;
       defaultText = lib.literalExpression "workstation.packages.\${system}.wsctl";
     };
 
@@ -199,7 +201,7 @@ in
       };
       package = lib.mkOption {
         type = lib.types.package;
-        default = packages.workstation-app;
+        default = if cfg.fromSource then packages.workstation-app-source else packages.workstation-app;
         defaultText = lib.literalExpression "workstation.packages.\${system}.workstation-app";
       };
       signingIdentity = lib.mkOption {
