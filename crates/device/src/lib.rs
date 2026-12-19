@@ -19,6 +19,7 @@ mod disk_kind;
 pub mod disk_usage;
 #[cfg(target_os = "macos")]
 mod display_list;
+mod installed_command;
 pub mod merged_settings;
 mod open_tabs;
 #[cfg(not(target_os = "macos"))]
@@ -35,6 +36,7 @@ mod task_log;
 mod task_rows;
 mod tilde;
 
+pub use installed_command::InstalledCommand;
 pub use remote::{Remote, State};
 pub use request::{Request, answer};
 pub use serve::serve;
