@@ -2,6 +2,7 @@ pub mod audit;
 pub mod candidates;
 pub mod cleanup;
 pub mod conventions;
+pub mod elevation;
 pub mod invoker;
 pub mod liveness;
 pub mod nix;

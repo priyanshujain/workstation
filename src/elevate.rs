@@ -1,19 +1,7 @@
-use std::ffi::OsString;
 use std::io::IsTerminal;
 use std::os::unix::process::CommandExt;
 
-const KEPT: [&str; 10] = [
-    "HOME",
-    "TMPDIR",
-    "XDG_CACHE_HOME",
-    "XDG_DATA_HOME",
-    "XDG_STATE_HOME",
-    "HOMEBREW_PREFIX",
-    "TERM",
-    "TERM_PROGRAM",
-    "COLORTERM",
-    "LANG",
-];
+use disk::elevation::{self, assignments, is_root};
 
 pub fn rerun_as_root() {
     let interactive = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
@@ -47,30 +35,26 @@ pub fn rerun_as_root() {
     eprintln!("Continuing without root: {error}");
 }
 
-fn assignments(var: impl Fn(&str) -> Option<OsString>) -> Vec<OsString> {
-    let mut kept: Vec<(&str, OsString)> = KEPT
-        .iter()
-        .filter_map(|name| Some((*name, var(name)?)))
-        .collect();
-    if let Some(path) = var("PATH") {
-        kept.push((disk::owners::USER_PATH, path));
+pub fn rerun_as_root_without_password() {
+    if !elevation::without_password() {
+        return;
     }
-    kept.into_iter()
-        .map(|(name, value)| {
-            let mut assignment = OsString::from(name);
-            assignment.push("=");
-            assignment.push(value);
-            assignment
-        })
-        .collect()
-}
-
-fn is_root() -> bool {
-    unsafe { libc::geteuid() == 0 }
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    match elevation::as_root(&exe)
+        .args(std::env::args_os().skip(1))
+        .status()
+    {
+        Ok(status) => std::process::exit(status.code().unwrap_or(1)),
+        Err(error) => eprintln!("Continuing without root: {error}"),
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::ffi::OsString;
+
     use super::*;
 
     #[test]

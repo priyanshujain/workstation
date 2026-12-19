@@ -194,6 +194,7 @@ pub fn rules(places: &Places, closed: &[PathBuf]) -> Vec<Rule> {
     } else {
         each_child(Kind::Caches, Path::new("/var/cache"));
         each_child(Kind::Logs, Path::new("/var/log"));
+        each_child(Kind::AppData, Path::new("/var/lib"));
     }
 
     if places.macos {
@@ -410,7 +411,43 @@ pub fn source_code_rule(repository: PathBuf) -> Rule {
 }
 
 pub fn system_rule(name: String, path: PathBuf) -> Rule {
-    rule(Kind::System, name, path)
+    let kind = if cfg!(target_os = "linux") && !is_standard(&path) {
+        Kind::PersonalFiles
+    } else {
+        Kind::System
+    };
+    rule(kind, name, path)
+}
+
+const STANDARD_FOLDERS: [&str; 23] = [
+    "bin",
+    "boot",
+    "dev",
+    "efi",
+    "etc",
+    "home",
+    "lib",
+    "lib32",
+    "lib64",
+    "media",
+    "mnt",
+    "nix",
+    "opt",
+    "proc",
+    "root",
+    "run",
+    "sbin",
+    "srv",
+    "sys",
+    "tmp",
+    "usr",
+    "var",
+    "lost+found",
+];
+
+fn is_standard(path: &Path) -> bool {
+    let top = path.components().nth(1).map(|part| part.as_os_str());
+    top.is_none_or(|top| STANDARD_FOLDERS.iter().any(|folder| top == *folder))
 }
 
 pub fn project_name(root: &Path) -> String {

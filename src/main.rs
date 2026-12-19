@@ -130,7 +130,10 @@ fn main() -> anyhow::Result<()> {
                     dry_run,
                     yes,
                 }) => commands::disk_clean::run(&items, dry_run, yes)?,
-                Some(DiskCommand::Refresh) => commands::disk::refresh()?,
+                Some(DiskCommand::Refresh) => {
+                    elevate::rerun_as_root_without_password();
+                    commands::disk::refresh()?
+                }
                 Some(DiskCommand::List {
                     kind,
                     no_cache,

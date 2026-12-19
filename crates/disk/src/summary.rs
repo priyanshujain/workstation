@@ -94,7 +94,7 @@ pub fn lines(audit: &Audit, overview: Option<&DiskOverview>, home: Option<&Path>
                 owners: Vec::new(),
                 notes: refused
                     .into_iter()
-                    .map(|(name, count)| format!("{name} {count} refused"))
+                    .map(|(name, count)| format!("{name}: {count} folders could not be opened"))
                     .collect(),
             });
         }
