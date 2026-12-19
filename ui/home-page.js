@@ -1,4 +1,4 @@
-import { badge, card, heading, icon, make, pill, quiet, row } from './elements.js'
+import { badge, card, heading, icon, make, pill } from './elements.js'
 import { devices, hostOf } from './host.js'
 import { systemName } from './system-page.js'
 import { ago } from './time-text.js'
@@ -52,24 +52,57 @@ export function homePage({ go }) {
     return node
   }
 
-  function glance({ name, id }) {
-    const { info, disk, jobs } = answers.get(id)
-    const healthy = jobs.filter((job) => job.phase !== 'failed').length
-    return [
-      heading(known.length > 1 ? name : 'At a Glance'),
-      card(
-        row('System', info ? systemName(info) : 'Unknown'),
-        row('Disk', disk?.space ? `${disk.space.free.text} free of ${disk.space.total.text}` : 'Unknown'),
-        row('Jobs', jobs.length ? `${healthy} of ${jobs.length} healthy` : 'None set up'),
-        row('Last apply', info?.configuration.applied ? ago(info.configuration.applied) : 'Unknown'),
-      ),
-    ]
+  function state(device) {
+    const answer = answers.get(device.id)
+    if (!answer) return ['waiting', 'Connecting…']
+    if (answer.problem) return ['bad', answer.problem]
+    const urgent = (answer.items ?? []).filter((entry) => entry.urgent).length
+    if (urgent) return ['bad', urgent === 1 ? '1 thing needs attention' : `${urgent} things need attention`]
+    return ['good', 'Nothing urgent']
+  }
+
+  function machine(device) {
+    const { info, disk, jobs = [] } = answers.get(device.id) ?? {}
+    const [mood, words] = state(device)
+    const node = make('button', 'card machine')
+    node.type = 'button'
+    node.dataset.mood = mood
+    const head = make('span', 'machine-head')
+    const name = make('span', 'label', device.name)
+    name.append(make('small', null, info ? systemName(info) : 'Not connected'))
+    head.append(badge('system', 'gray', 'badge medium'), name, icon('chevron', 'chevron'))
+    node.append(head, make('span', 'mood', words))
+    if (disk?.space) {
+      const { used, free, total } = disk.space
+      const bar = make('span', 'disk-bar')
+      const full = make('span')
+      full.dataset.slot = free.bytes * 10 < total.bytes ? 'full' : '1'
+      full.style.flexGrow = used.bytes
+      const rest = make('span')
+      rest.dataset.slot = 'free'
+      rest.style.flexGrow = free.bytes
+      bar.append(full, rest)
+      node.append(bar, make('small', null, `${free.text} free of ${total.text}`))
+    }
+    if (jobs.length) {
+      const failed = jobs.filter((job) => job.phase === 'failed').length
+      node.append(make('small', failed ? 'warning' : null, failed ? `${failed} of ${jobs.length} jobs failed` : `All ${jobs.length} jobs healthy`))
+    }
+    if (info?.configuration.applied) node.append(make('small', null, `Last apply ${ago(info.configuration.applied)}`))
+    node.addEventListener('click', () => go('system', device.id))
+    return node
+  }
+
+  function machines() {
+    const grid = make('div', 'machines')
+    grid.append(...known.map(machine))
+    return grid
   }
 
   function calm() {
     const rest = make('div', 'calm')
     rest.append(badge('check', 'green', 'badge large'), make('strong', null, 'Nothing needs your attention'), make('small', null, 'Failed jobs, updates, disk space and permissions appear here when they need you.'))
-    return [rest, ...answered().filter((device) => answers.get(device.id).items).flatMap(glance)]
+    return rest
   }
 
   function draw() {
@@ -79,12 +112,11 @@ export function homePage({ go }) {
     const all = items()
     const urgent = all.filter((entry) => entry.urgent)
     const later = all.filter((entry) => !entry.urgent)
-    const unreachable = answered().filter((device) => answers.get(device.id).problem)
     section.replaceChildren(
+      machines(),
       ...(urgent.length ? [heading('Needs Attention'), card(...urgent.map(item))] : []),
       ...(later.length ? [heading(urgent.length ? 'When You Have Time' : 'Suggestions'), card(...later.map(item))] : []),
-      ...(all.length ? [] : calm()),
-      ...unreachable.map((device) => quiet(`${device.name} is not included: ${answers.get(device.id).problem}`)),
+      ...(all.length || answered().length < known.length ? [] : [calm()]),
     )
   }
 
@@ -94,7 +126,7 @@ export function homePage({ go }) {
     const host = hostOf(id)
     try {
       const found = await host.actionItems()
-      const [info, disk, jobs] = found.length ? [null, null, []] : await Promise.all([host.systemInfo().catch(() => null), host.diskUsage().catch(() => null), host.taskRows().catch(() => [])])
+      const [info, disk, jobs] = await Promise.all([host.systemInfo().catch(() => null), host.diskUsage().catch(() => null), host.taskRows().catch(() => [])])
       answers.set(id, { items: found, info, disk, jobs: jobs.map(({ phase }) => ({ phase })) })
     } catch (problem) {
       answers.set(id, id === THIS_MAC ? { items: attentionFailed(problem), jobs: [] } : { problem: String(problem) })
@@ -118,6 +150,7 @@ export function homePage({ go }) {
     async refresh() {
       known = await devices()
       for (const id of answers.keys()) if (!known.some((device) => device.id === id)) answers.delete(id)
+      draw()
       const [here, ...elsewhere] = known.map(ask)
       Promise.all(elsewhere).catch(() => {})
       await here

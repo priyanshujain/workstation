@@ -130,6 +130,20 @@ h1 { flex: 1; min-width: 0; overflow: hidden; font-size: 15px; font-weight: 600;
 .offline { flex: none; margin: 4px 24px 6px; padding: 8px 12px; border-radius: 10px; font-size: 12px; color: var(--warning); background: var(--warning-soft); overflow-wrap: anywhere; }
 .body { flex: 1; min-height: 0; overflow-y: auto; padding: 6px 24px 40px; }
 .page > * { max-width: 640px; margin-inline: auto; }
+.machines { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin-top: 6px; }
+.card.machine { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; text-align: left; }
+.machine:hover { box-shadow: inset 0 0 0 1px var(--hairline); }
+.machine small { font-size: 12px; color: var(--muted); }
+.machine small.warning { color: var(--bad); }
+.machine-head { display: flex; align-items: center; gap: 10px; }
+.machine-head .label { flex: 1; min-width: 0; font-weight: 600; }
+.machine-head .chevron { width: 13px; height: 13px; color: var(--faint); }
+.mood { font-weight: 500; overflow-wrap: anywhere; }
+.machine[data-mood='good'] .mood { color: var(--good); }
+.machine[data-mood='bad'] .mood { color: var(--bad); }
+.machine[data-mood='waiting'] .mood { color: var(--muted); }
+.machine .disk-bar { width: 100%; }
+.disk-bar [data-slot='full'] { background: var(--bad); }
 h2 { display: flex; align-items: center; gap: 6px; margin-top: 22px; margin-bottom: 7px; padding-inline: 10px; font-size: 12px; font-weight: 600; }
 h2 .count { font-weight: 400; color: var(--muted); }
 .quiet { padding: 6px 10px 0; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }

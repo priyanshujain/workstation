@@ -6,17 +6,20 @@ import { ago } from './time-text.js'
 const PAGE = 'app-'
 const STATE_WORDS = { unset: 'No default app', fixed: 'macOS will not reassign it', unknown: 'Unknown to macOS' }
 
-export const appPageId = (app) => `${PAGE}${app.path ?? app.bundleId}`
+export const appPageId = (app) => `${PAGE}${app.key ?? app.path ?? app.bundleId}`
 export const isAppPage = (id) => id.startsWith(PAGE) && id.length > PAGE.length
+
+const isPackage = (key) => /^(package|desktop):/.test(key)
 
 export function appTitle(id) {
   const key = id.slice(PAGE.length)
+  if (isPackage(key)) return key.slice(key.indexOf(':') + 1)
   if (key.startsWith('/')) return key.slice(key.lastIndexOf('/') + 1).replace(/\.app$/, '')
   return key.slice(key.lastIndexOf('.') + 1)
 }
 
 export function appLink(host, app, note, value, go) {
-  const opens = Boolean(app.path ?? app.bundleId)
+  const opens = app.source !== 'missing' && Boolean(app.key ?? app.path ?? app.bundleId)
   const node = make(opens ? 'button' : 'div', opens ? 'row app link' : 'row app')
   const label = make('span', 'label', app.name)
   if (note) label.append(make('small', null, note))
@@ -48,6 +51,23 @@ function hero(host, found) {
   who.append(make('strong', null, found.app.name), make('small', null, found.app.path ? (found.version ? `Version ${found.version}` : 'No version') : 'Not installed. macOS does not know an app with this bundle ID.'))
   node.append(appImage(host, found.app.path, 64, 'app-icon', found.app.name), who)
   return node
+}
+
+function packagePage(host, found, inventory, key) {
+  const node = make('div', 'card hero app-hero')
+  const who = make('span', 'who')
+  who.append(make('strong', null, found.name))
+  if (found.description) who.append(make('small', null, found.description))
+  node.append(appImage(host, found.icon, 64, 'app-icon', found.name), who)
+  const listed = inventory.apps.find((app) => app.key === key)
+  const [, source, note] = SOURCES.find(([name]) => name === listed?.source) ?? [null, 'Not declared', null]
+  const facts = found.facts.map(([label, value]) => {
+    if (value.length < 40) return row(label, value)
+    const fact = row(label)
+    fact.querySelector('.label').append(make('small', 'selectable', value))
+    return fact
+  })
+  return [node, heading('Details'), card(row('Declared by', source, note), ...facts)]
 }
 
 function location(path) {
@@ -136,9 +156,13 @@ export function appDetailPage(id, { host, go }) {
     },
     async refresh() {
       const [found, inventory] = await Promise.all([host.appDetail(key), inventoryNow(host)])
-      const view = JSON.stringify([found, inventory.apps.find((app) => app.path === found.app.path), inventory.merges])
+      const view = JSON.stringify([found, inventory.apps.find((app) => (found.app ? app.path === found.app.path : app.key === key)), inventory.merges])
       if (view === shown) return
       shown = view
+      if (isPackage(key)) {
+        section.replaceChildren(...packagePage(host, found, inventory, key))
+        return
+      }
       section.replaceChildren(
         hero(host, found),
         ...details(found, inventory),

@@ -4,7 +4,7 @@ import { onCleanProgress } from './host.js'
 import { ago } from './time-text.js'
 
 const SHORT_LIST = 20
-const STATE_WORDS = { gone: 'Already gone', kept: 'Not offered', busy: 'In use', admin: 'Needs admin' }
+const STATE_WORDS = { gone: 'Already gone', kept: 'Not offered', busy: 'In use', admin: 'Needs admin', recent: 'Too recent' }
 
 let reportProgress = () => {}
 onCleanProgress((text) => reportProgress(text))
@@ -36,7 +36,7 @@ export function diskKindPage(name, { host }) {
     if (ready.length) {
       const foot = make('div', 'kind-actions')
       foot.append(
-        make('span', 'muted', `${ready.length === 1 ? '1 folder' : `${ready.length} folders`} can be cleaned now, ${found.readyIsMost ? 'up to' : 'about'} ${found.ready.text}.`),
+        make('span', 'muted', `A clean frees about ${found.ready.text}${ready.length > 1 ? ` in ${ready.length} folders` : ''}.`),
         cleanButton('Clean All…', () => clean(ready.map((path) => path.path))),
       )
       node.append(foot)
@@ -48,9 +48,7 @@ export function diskKindPage(name, { host }) {
     const node = make('div', 'row folder')
     node.dataset.state = path.state
     const label = make('span', 'label', path.label)
-    label.append(make('small', 'mono', path.shown))
-    const when = path.lastUsed ? `Last used ${ago(path.lastUsed)}` : 'Last use unknown'
-    label.append(make('small', null, when))
+    if (path.shown) label.append(make('small', 'mono', path.shown), make('small', null, path.lastUsed ? `Last used ${ago(path.lastUsed)}` : 'Last use unknown'))
     if (path.reason && path.state !== 'ready') label.append(make('small', 'reason', path.reason))
     node.append(label, make('span', 'value amount', path.size.text))
     if (path.state === 'ready') node.append(cleanButton('Clean…', () => clean([path.path])))
@@ -61,7 +59,7 @@ export function diskKindPage(name, { host }) {
   function folders(found) {
     if (!found.paths.length) return []
     const list = showAll ? found.paths : found.paths.slice(0, SHORT_LIST)
-    const header = heading('Folders')
+    const header = heading(found.paths.some((path) => path.shown) ? 'Folders' : 'What Is Cleaned')
     header.append(make('span', 'count', String(found.paths.length)))
     const parts = [header, card(...list.map(pathRow))]
     if (found.paths.length > SHORT_LIST) {
@@ -115,7 +113,7 @@ export function diskKindPage(name, { host }) {
     const head = make('div', 'row result-head')
     const cleanedCount = outcome.cleaned.length
     const freed = cleanedCount ? `Freed ${outcome.freed.text}` : 'Nothing cleaned'
-    const parts = [cleanedCount ? `Cleaned ${cleanedCount === 1 ? '1 folder' : `${cleanedCount} folders`}.` : '']
+    const parts = [cleanedCount ? `Cleaned ${cleanedCount === 1 ? '1 item' : `${cleanedCount} items`}.` : '']
     if (outcome.failed.length) parts.push(`${outcome.failed.length} failed.`)
     if (outcome.skipped.length) parts.push(`${outcome.skipped.length} skipped.`)
     if (outcome.gone.length) parts.push(`${outcome.gone.length} already gone.`)
