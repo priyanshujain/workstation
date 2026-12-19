@@ -210,6 +210,13 @@ in
       };
     };
 
+    devices = lib.mkOption {
+      type = lib.types.listOf (lib.types.strMatching "[^-].*");
+      default = [ ];
+      description = "ssh hosts the menu bar app also shows and manages. Each one only needs wsctl and key login.";
+      example = [ "workbench" ];
+    };
+
     trackInputs = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       default = [ ];
@@ -356,6 +363,10 @@ in
       };
       home.sessionVariables.WORKSTATION_PINENTRY = lib.getExe cfg.pinentry.package;
     }
+
+    (lib.mkIf (cfg.devices != [ ]) {
+      xdg.configFile."workstation/devices.json".text = builtins.toJSON { inherit (cfg) devices; };
+    })
 
     (lib.mkIf (cfg.updates.vulnixWhitelist != { }) {
       xdg.configFile."workstation/vulnix-whitelist.toml".source =
