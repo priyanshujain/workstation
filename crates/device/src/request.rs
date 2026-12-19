@@ -38,6 +38,10 @@ impl Request {
         matches!(self, Self::Clean { .. })
     }
 
+    pub fn can_repeat(&self) -> bool {
+        !matches!(self, Self::Clean { .. } | Self::RunTask { .. })
+    }
+
     pub fn reads_as_root(&self) -> bool {
         matches!(
             self,
@@ -103,13 +107,12 @@ fn json(value: impl Serialize) -> Result<Value, String> {
 
 #[cfg(target_os = "macos")]
 mod apps {
-    use crate::app_detail::{self, AppDetail};
-    use crate::app_icon;
-    use crate::app_inventory::AppInventory;
+    use crate::app_record::{AppDetail, Inventory};
     use crate::display_list::Displays;
+    use crate::{app_detail, app_icon, app_inventory};
 
-    pub fn inventory() -> AppInventory {
-        objc2::rc::autoreleasepool(|_| AppInventory::read())
+    pub fn inventory() -> Inventory {
+        objc2::rc::autoreleasepool(|_| app_inventory::read())
     }
 
     pub fn icon(path: &str, size: u32) -> Result<String, String> {
@@ -127,21 +130,20 @@ mod apps {
 
 #[cfg(not(target_os = "macos"))]
 mod apps {
-    use crate::desktop_apps;
-    use crate::package_detail::{self, PackageDetail};
-    use crate::package_inventory::PackageInventory;
+    use crate::app_record::{AppDetail, Inventory};
+    use crate::{desktop_apps, package_detail, package_inventory};
 
     const MACOS_ONLY: &str = "only macOS devices report this";
 
-    pub fn inventory() -> PackageInventory {
-        PackageInventory::read()
+    pub fn inventory() -> Inventory {
+        package_inventory::read()
     }
 
     pub fn icon(path: &str, _size: u32) -> Result<String, String> {
         desktop_apps::data_url(path)
     }
 
-    pub fn detail(key: &str) -> Result<PackageDetail, String> {
+    pub fn detail(key: &str) -> Result<AppDetail, String> {
         package_detail::read(key)
     }
 

@@ -77,7 +77,11 @@ impl SystemInfo {
                 Some(_) => wsctl_version(),
                 None => Some(env!("CARGO_PKG_VERSION").into()),
             },
-            full_disk_access: full_disk_access(app_version),
+            full_disk_access: if cfg!(target_os = "linux") {
+                Some(disk::elevation::without_password())
+            } else {
+                full_disk_access(app_version)
+            },
             configuration: Configuration::read(),
         }
     }
@@ -133,7 +137,8 @@ fn applied() -> Option<u64> {
         )),
     ]
     .iter()
-    .find_map(|profile| std::fs::symlink_metadata(profile).ok()?.modified().ok())
+    .filter_map(|profile| std::fs::symlink_metadata(profile).ok()?.modified().ok())
+    .max()
     .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
     .map(|elapsed| elapsed.as_secs())
 }

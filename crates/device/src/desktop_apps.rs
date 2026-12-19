@@ -5,56 +5,78 @@ use std::process::Command;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 
+use crate::app_record::AppRef;
+
 const SYSTEM_SHARE: &str = "/usr/share";
 const HOME_SHARE: &str = "nix/profiles/home-manager/home-path/share";
 const THEMES: [&str; 3] = ["hicolor", "Adwaita", "AdwaitaLegacy"];
+const GENERIC_ICON: &str = "application-x-executable";
 const WANTED_PIXELS: u32 = 128;
 const LARGEST_ICON: u64 = 4 << 20;
 
+#[derive(Clone)]
 pub struct DesktopApp {
     pub name: String,
     pub icon: Option<PathBuf>,
     pub comment: Option<String>,
-    pub command: Option<String>,
     pub file: PathBuf,
+    pub package: Option<String>,
 }
 
-pub fn from_home_manager() -> Vec<DesktopApp> {
-    installed_in(&home_share())
+impl DesktopApp {
+    pub fn to_ref(&self) -> AppRef {
+        AppRef::installed(
+            self.name.clone(),
+            self.file.clone(),
+            self.icon.clone(),
+            Some(self.id()),
+        )
+    }
+
+    pub fn id(&self) -> String {
+        self.file
+            .file_stem()
+            .map(|stem| stem.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    }
+}
+
+pub fn installed() -> Vec<DesktopApp> {
+    let mut apps = installed_in(&home_share());
+    let mut system = installed_in(Path::new(SYSTEM_SHARE));
+    let owners = owners(&system);
+    for app in &mut system {
+        app.package = owners.get(&app.file).cloned();
+    }
+    let known: Vec<String> = apps.iter().map(DesktopApp::id).collect();
+    apps.extend(system.into_iter().filter(|app| !known.contains(&app.id())));
+    apps.sort_by_key(|app| app.name.to_lowercase());
+    apps
 }
 
 pub fn icon_named(name: &str) -> Option<PathBuf> {
     let name = name.to_lowercase();
-    let mut apps = from_home_manager();
-    apps.extend(installed_in(Path::new(SYSTEM_SHARE)));
-    apps.into_iter()
+    installed()
+        .into_iter()
         .filter(|app| app.name.to_lowercase().split(' ').next() == Some(&name))
         .find_map(|app| app.icon)
 }
 
-pub fn by_package() -> BTreeMap<String, Option<PathBuf>> {
-    let apps = installed_in(Path::new(SYSTEM_SHARE));
+fn owners(apps: &[DesktopApp]) -> BTreeMap<PathBuf, String> {
     if apps.is_empty() {
         return BTreeMap::new();
     }
-    let Ok(output) = Command::new("pacman")
+    let output = Command::new("pacman")
         .arg("-Qo")
         .args(apps.iter().map(|app| &app.file))
         .env("LC_ALL", "C")
-        .output()
-    else {
-        return BTreeMap::new();
-    };
-    let owners = String::from_utf8_lossy(&output.stdout);
-    let mut icons: BTreeMap<String, Option<PathBuf>> = BTreeMap::new();
-    for (file, package) in owners.lines().filter_map(owner) {
-        let app = apps.iter().find(|app| app.file == Path::new(file));
-        let icon = icons.entry(package.to_string()).or_default();
-        if icon.is_none() {
-            *icon = app.and_then(|app| app.icon.clone());
-        }
-    }
-    icons
+        .output();
+    let listing = output.map(|output| output.stdout).unwrap_or_default();
+    String::from_utf8_lossy(&listing)
+        .lines()
+        .filter_map(owner)
+        .map(|(file, package)| (file.into(), package.to_string()))
+        .collect()
 }
 
 pub fn data_url(path: &str) -> Result<String, String> {
@@ -62,10 +84,15 @@ pub fn data_url(path: &str) -> Result<String, String> {
     let plain = icon
         .components()
         .all(|part| !matches!(part, Component::ParentDir | Component::CurDir));
-    let known = [home_share(), SYSTEM_SHARE.into()]
+    let shares = [home_share(), SYSTEM_SHARE.into()];
+    let known = shares
         .iter()
         .flat_map(|share| [share.join("icons"), share.join("pixmaps")])
-        .any(|folder| icon.starts_with(folder));
+        .any(|folder| icon.starts_with(folder))
+        || shares
+            .iter()
+            .flat_map(|share| installed_in(share))
+            .any(|app| app.icon.as_deref() == Some(icon));
     let kind = match icon.extension().and_then(|extension| extension.to_str()) {
         Some("svg") => "svg+xml",
         Some("png") => "png",
@@ -99,10 +126,13 @@ fn installed_in(share: &Path) -> Vec<DesktopApp> {
             let entry = shown_entry(&entry)?;
             Some(DesktopApp {
                 name: entry.name,
-                icon: entry.icon.and_then(|icon| icon_file(share, &icon)),
+                icon: entry
+                    .icon
+                    .and_then(|icon| icon_file(share, &icon))
+                    .or_else(|| icon_file(Path::new(SYSTEM_SHARE), GENERIC_ICON)),
                 comment: entry.comment,
-                command: entry.command,
                 file,
+                package: None,
             })
         })
         .collect()
@@ -112,7 +142,6 @@ struct Entry {
     name: String,
     icon: Option<String>,
     comment: Option<String>,
-    command: Option<String>,
 }
 
 fn shown_entry(entry: &str) -> Option<Entry> {
@@ -132,7 +161,6 @@ fn shown_entry(entry: &str) -> Option<Entry> {
         name: value("Name")?,
         icon: value("Icon"),
         comment: value("Comment"),
-        command: value("Exec"),
     })
 }
 

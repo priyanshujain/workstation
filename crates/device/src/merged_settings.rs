@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -7,19 +7,14 @@ use serde::{Deserialize, Serialize};
 
 use wsctl_core::home_patterns;
 
+use crate::app_record::AppRef;
 use crate::tilde;
 
 #[derive(Serialize)]
 pub struct MergedSettings {
     name: String,
-    app: Option<AppLink>,
+    app: Option<AppRef>,
     files: Vec<MergedFile>,
-}
-
-#[derive(Serialize)]
-pub struct AppLink {
-    pub name: String,
-    pub path: PathBuf,
 }
 
 #[derive(Serialize, Clone)]
@@ -45,7 +40,7 @@ pub fn forget() {
 
 pub fn read(
     declared: BTreeMap<String, Declared>,
-    owner: impl Fn(&str) -> Option<AppLink>,
+    owner: impl Fn(&str) -> Option<AppRef>,
 ) -> Vec<MergedSettings> {
     let identity = identity();
     let mut known = expanded();

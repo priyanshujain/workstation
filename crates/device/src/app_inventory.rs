@@ -3,55 +3,24 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use apps::bundle::{self, AppBundle};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::Value;
 
-use crate::app_detail::{AppRef, DefaultAppRules};
+use crate::app_detail::{self, DefaultAppRules};
+use crate::app_record::{AppRef, DefaultApp, Inventory, Listed, Replacement, by_types, in_order};
+use crate::brew_formulae;
 use crate::declaration::config;
-use crate::merged_settings::{self, AppLink, Declared, MergedSettings};
+use crate::merged_settings::{self, Declared};
 
-const ACTIVATION: &str = "/run/current-system/activate";
 const APP_STORE_CHECK: &str = "app-store-";
 const XCODE_BUNDLE_ID: &str = "com.apple.dt.Xcode";
 const HOME_ACTIVATION_ENTRY: &str = "_iNote \"Activating %s\" \"";
 const SCRIPT_LIMIT: u64 = 1 << 20;
 const HOME_SPELLINGS: [&str; 3] = ["$HOME/", "${HOME}/", "~/"];
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AppInventory {
-    apps: Vec<InstalledApp>,
-    default_apps: Vec<DefaultApp>,
-    replaced: Vec<Replacement>,
-    merges: Vec<MergedSettings>,
-    problems: Vec<String>,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct InstalledApp {
-    name: String,
-    path: PathBuf,
-    bundle_id: Option<String>,
-    source: &'static str,
-    detail: Option<String>,
-}
-
 #[derive(Deserialize, Default)]
 struct XcodeConfig {
     version: String,
-}
-
-#[derive(Serialize)]
-struct DefaultApp {
-    app: AppRef,
-    types: usize,
-}
-
-#[derive(Serialize)]
-struct Replacement {
-    from: AppRef,
-    to: AppRef,
 }
 
 struct ActivationStep {
@@ -71,47 +40,53 @@ struct Cask {
     names: BTreeSet<String>,
 }
 
-impl AppInventory {
-    pub fn read() -> Self {
-        let mut problems = Vec::new();
-        let checks: BTreeMap<String, String> = config("checks.json", &mut problems);
-        let casks = casks();
-        let activation = HomeActivation::read(&mut problems);
-        let bundles = installed();
-        let by_id: BTreeMap<String, &AppBundle> = bundles
+pub fn read() -> Inventory {
+    let mut problems = Vec::new();
+    let checks: BTreeMap<String, String> = config("checks.json", &mut problems);
+    let casks = casks();
+    let activation = HomeActivation::read(&mut problems);
+    let bundles = installed();
+    let by_id: BTreeMap<String, &AppBundle> = bundles
+        .iter()
+        .filter_map(|app| Some((app.bundle_id.clone()?.to_lowercase(), app)))
+        .collect();
+    let app_of = |id: &str| match by_id.get(&id.to_lowercase()) {
+        Some(app) => of_bundle(app),
+        None => app_detail::app_named(id),
+    };
+    let rules: DefaultAppRules = config("default-apps.json", &mut problems);
+    let merges: BTreeMap<String, Declared> = config("merges.json", &mut problems);
+    let xcode: XcodeConfig = config("xcode.json", &mut problems);
+    Inventory {
+        apps: bundles
             .iter()
-            .filter_map(|app| Some((app.bundle_id.clone()?.to_lowercase(), app)))
-            .collect();
-        let app_of = |id: &str| match by_id.get(&id.to_lowercase()) {
-            Some(app) => {
-                AppRef::installed(app.name.clone(), app.path.clone(), app.bundle_id.clone())
-            }
-            None => AppRef::of(id),
-        };
-        let rules: DefaultAppRules = config("default-apps.json", &mut problems);
-        let merges: BTreeMap<String, Declared> = config("merges.json", &mut problems);
-        let xcode: XcodeConfig = config("xcode.json", &mut problems);
-        Self {
-            apps: bundles
-                .iter()
-                .map(|app| describe(app, &casks, &activation, &checks, &xcode))
-                .collect(),
-            default_apps: default_apps(&rules, &app_of),
-            replaced: rules
-                .replace
-                .iter()
-                .map(|(from, to)| Replacement {
-                    from: app_of(from),
-                    to: app_of(to),
-                })
-                .collect(),
-            merges: merged_settings::read(merges, |name| owner(name, &bundles)),
-            problems,
-        }
+            .map(|app| describe(app, &casks, &activation, &checks, &xcode))
+            .collect(),
+        packages: in_order(brew_formulae::installed()),
+        default_apps: default_apps(&rules, &app_of),
+        replaced: rules
+            .replace
+            .iter()
+            .map(|(from, to)| Replacement {
+                from: app_of(from),
+                to: app_of(to),
+            })
+            .collect(),
+        merges: merged_settings::read(merges, |name| owner(name, &bundles)),
+        problems,
     }
 }
 
-fn owner(name: &str, installed: &[AppBundle]) -> Option<AppLink> {
+fn of_bundle(app: &AppBundle) -> AppRef {
+    AppRef::installed(
+        app.name.clone(),
+        app.path.clone(),
+        Some(app.path.clone()),
+        app.bundle_id.clone(),
+    )
+}
+
+fn owner(name: &str, installed: &[AppBundle]) -> Option<AppRef> {
     installed
         .iter()
         .filter(|app| {
@@ -119,10 +94,7 @@ fn owner(name: &str, installed: &[AppBundle]) -> Option<AppLink> {
             !slug.is_empty() && (name == slug || name.starts_with(&format!("{slug}-")))
         })
         .max_by_key(|app| app.name.len())
-        .map(|app| AppLink {
-            name: app.name.clone(),
-            path: app.path.clone(),
-        })
+        .map(of_bundle)
 }
 
 fn installed() -> Vec<AppBundle> {
@@ -147,7 +119,7 @@ fn describe(
     activation: &HomeActivation,
     checks: &BTreeMap<String, String>,
     xcode: &XcodeConfig,
-) -> InstalledApp {
+) -> Listed {
     let folder = app
         .path
         .parent()
@@ -189,10 +161,8 @@ fn describe(
     } else {
         ("undeclared", None)
     };
-    InstalledApp {
-        name: app.name.clone(),
-        path: app.path.clone(),
-        bundle_id: app.bundle_id.clone(),
+    Listed {
+        app: of_bundle(app),
         source,
         detail,
     }
@@ -302,8 +272,8 @@ fn claims(cask: &Cask, app: &AppBundle) -> bool {
 }
 
 fn casks() -> Vec<Cask> {
-    let declared = declared_casks();
-    let room = homebrew_prefix().join("Caskroom");
+    let declared = brew_formulae::declared("cask");
+    let room = brew_formulae::prefix().join("Caskroom");
     let Ok(entries) = std::fs::read_dir(&room) else {
         return Vec::new();
     };
@@ -317,18 +287,6 @@ fn casks() -> Vec<Cask> {
             token,
         })
         .collect()
-}
-
-fn homebrew_prefix() -> PathBuf {
-    std::env::var_os("HOMEBREW_PREFIX")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(if cfg!(target_arch = "aarch64") {
-                "/opt/homebrew"
-            } else {
-                "/usr/local"
-            })
-        })
 }
 
 fn receipt_names(receipt: &Path) -> BTreeSet<String> {
@@ -408,34 +366,14 @@ fn packaged_apps(package: &str) -> BTreeSet<String> {
         .collect()
 }
 
-fn declared_casks() -> BTreeSet<String> {
-    let Ok(activation) = std::fs::read_to_string(ACTIVATION) else {
-        return BTreeSet::new();
-    };
-    let brewfile = activation
-        .split(|c: char| c == '\'' || c == '"' || c.is_whitespace())
-        .find(|word| word.starts_with("/nix/store/") && word.ends_with("-Brewfile"));
-    brewfile
-        .and_then(|path| std::fs::read_to_string(path).ok())
-        .unwrap_or_default()
-        .lines()
-        .filter_map(|line| line.trim().strip_prefix("cask \"")?.split('"').next())
-        .map(str::to_string)
-        .collect()
-}
-
 fn default_apps(rules: &DefaultAppRules, app_of: &dyn Fn(&str) -> AppRef) -> Vec<DefaultApp> {
     let mut by_app: BTreeMap<String, usize> = BTreeMap::new();
     for app in rules.types.values() {
         *by_app.entry(app.clone()).or_default() += 1;
     }
-    let mut grouped: Vec<DefaultApp> = by_app
-        .into_iter()
-        .map(|(app, types)| DefaultApp {
-            app: app_of(&app),
-            types,
-        })
-        .collect();
-    grouped.sort_by_key(|group| std::cmp::Reverse(group.types));
-    grouped
+    let grouped = by_app.into_iter().map(|(app, types)| DefaultApp {
+        app: app_of(&app),
+        types,
+    });
+    by_types(grouped.collect())
 }

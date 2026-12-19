@@ -1,35 +1,15 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
 use std::process::Command;
 
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 
+use crate::app_record::{AppRef, DefaultApp, Inventory, Listed, by_types, in_order};
 use crate::declaration::config;
-use crate::desktop_apps;
-use crate::merged_settings::{self, Declared, MergedSettings};
+use crate::default_types;
+use crate::desktop_apps::{self, DesktopApp};
+use crate::merged_settings::{self, Declared};
 
 const DECLARED: &str = "/etc/workstation/packages.json";
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PackageInventory {
-    apps: Vec<Package>,
-    default_apps: [(); 0],
-    replaced: [(); 0],
-    merges: Vec<MergedSettings>,
-    problems: Vec<String>,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct Package {
-    key: String,
-    name: String,
-    is_app: bool,
-    icon: Option<PathBuf>,
-    source: &'static str,
-    detail: Option<String>,
-}
 
 #[derive(Deserialize)]
 struct DeclaredPackages {
@@ -39,32 +19,32 @@ struct DeclaredPackages {
 
 type Versions = BTreeMap<String, String>;
 
-impl PackageInventory {
-    pub fn read() -> Self {
-        let mut problems = Vec::new();
-        let declared = declared(&mut problems);
-        let mut apps = packages(
-            &query("-Qe", &mut problems),
-            &query("-Q", &mut problems),
-            declared.as_ref(),
-        );
-        let mut desktop = desktop_apps::by_package();
-        for app in &mut apps {
-            if let Some(icon) = desktop.remove(&app.name) {
-                app.is_app = true;
-                app.icon = icon;
-            }
-        }
-        apps.extend(home_apps());
-        apps.sort_by_key(|app| app.name.to_lowercase());
-        let merges: BTreeMap<String, Declared> = config("merges.json", &mut problems);
-        Self {
-            apps,
-            default_apps: [],
-            replaced: [],
-            merges: merged_settings::read(merges, |_| None),
-            problems,
-        }
+pub fn read() -> Inventory {
+    let mut problems = Vec::new();
+    let declared = declared(&mut problems);
+    let mut packages = packages(
+        &query("-Qe", &mut problems),
+        &query("-Q", &mut problems),
+        declared.as_ref(),
+    );
+    let desktop = desktop_apps::installed();
+    let apps = desktop
+        .iter()
+        .map(|app| described(app, &packages))
+        .collect();
+    packages.retain(|package| {
+        !desktop
+            .iter()
+            .any(|app| app.package.as_ref() == Some(&package.app.name))
+    });
+    let merges: BTreeMap<String, Declared> = config("merges.json", &mut problems);
+    Inventory {
+        apps,
+        packages: in_order(packages),
+        default_apps: default_apps(&desktop),
+        replaced: Vec::new(),
+        merges: merged_settings::read(merges, |_| None),
+        problems,
     }
 }
 
@@ -100,47 +80,57 @@ fn packages(
     explicit: &Versions,
     installed: &Versions,
     declared: Option<&DeclaredPackages>,
-) -> Vec<Package> {
-    let package = |name: &str, source, detail: &str| Package {
-        key: format!("package:{name}"),
-        name: name.to_string(),
-        is_app: false,
-        icon: None,
-        source,
-        detail: Some(detail.to_string()),
-    };
+) -> Vec<Listed> {
     let Some(declared) = declared else {
         return explicit
             .iter()
-            .map(|(name, version)| package(name, "unchecked", version))
+            .map(|(name, version)| Listed::package(name, "unchecked", version))
             .collect();
     };
     let undeclared = explicit
         .iter()
         .filter(|(name, _)| !declared.pacman.contains(*name) && !declared.aur.contains(*name))
-        .map(|(name, version)| package(name, "undeclared", version));
+        .map(|(name, version)| Listed::package(name, "undeclared", version));
     let wanted = [("pacman", &declared.pacman), ("aur", &declared.aur)]
         .into_iter()
         .flat_map(|(source, names)| names.iter().map(move |name| (source, name)))
         .map(|(source, name)| match installed.get(name) {
-            Some(version) => package(name, source, version),
-            None => package(name, "missing", source),
+            Some(version) => Listed::package(name, source, version),
+            None => Listed::package(name, "missing", source),
         });
     undeclared.chain(wanted).collect()
 }
 
-fn home_apps() -> Vec<Package> {
-    desktop_apps::from_home_manager()
-        .into_iter()
-        .map(|app| Package {
-            key: format!("desktop:{}", app.name),
-            name: app.name,
-            is_app: true,
-            icon: app.icon,
-            source: "home-manager",
-            detail: None,
-        })
-        .collect()
+fn described(app: &DesktopApp, packages: &[Listed]) -> Listed {
+    let owner = app
+        .package
+        .as_ref()
+        .and_then(|name| packages.iter().find(|package| package.app.name == *name));
+    Listed {
+        app: app.to_ref(),
+        source: match (&app.package, owner) {
+            (None, _) => "home-manager",
+            (Some(_), Some(package)) => package.source,
+            (Some(_), None) => "dependency",
+        },
+        detail: app.package.clone(),
+    }
+}
+
+fn default_apps(desktop: &[DesktopApp]) -> Vec<DefaultApp> {
+    let declared = default_types::declared();
+    let mut owned: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    for (kind, app) in &declared {
+        owned.entry(app).or_default().insert(kind);
+    }
+    let grouped = owned.into_iter().map(|(id, kinds)| DefaultApp {
+        app: desktop
+            .iter()
+            .find(|app| app.id() == id)
+            .map_or_else(|| AppRef::not_installed(id), DesktopApp::to_ref),
+        types: kinds.len() + default_types::extensions(&kinds).len(),
+    });
+    by_types(grouped.collect())
 }
 
 #[cfg(test)]
@@ -168,7 +158,7 @@ mod tests {
 
         let mut sources: Vec<_> = found
             .iter()
-            .map(|package| (package.name.as_str(), package.source))
+            .map(|package| (package.app.name.as_str(), package.source))
             .collect();
         sources.sort_unstable();
         assert_eq!(

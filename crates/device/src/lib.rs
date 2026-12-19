@@ -4,9 +4,14 @@ mod app_detail;
 mod app_icon;
 #[cfg(target_os = "macos")]
 mod app_inventory;
+mod app_record;
 pub mod attention;
 mod backup_sets;
+#[cfg(target_os = "macos")]
+mod brew_formulae;
 mod declaration;
+#[cfg(not(target_os = "macos"))]
+mod default_types;
 #[cfg(not(target_os = "macos"))]
 mod desktop_apps;
 pub mod disk_clean;

@@ -4,20 +4,14 @@ use std::time::SystemTime;
 
 use apps::launch_services;
 use objc2::rc::autoreleasepool;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::Value;
 
 use crate::app_icon;
+use crate::app_record::{AppDetail, AppRef, Handled, Origin, package_named};
+use crate::brew_formulae;
 use crate::declaration;
 use crate::disk_usage::Amount;
-
-#[derive(Serialize, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct AppRef {
-    name: String,
-    path: Option<PathBuf>,
-    bundle_id: Option<String>,
-}
 
 #[derive(Deserialize, Default)]
 pub struct DefaultAppRules {
@@ -27,73 +21,36 @@ pub struct DefaultAppRules {
     pub replace: BTreeMap<String, String>,
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AppDetail {
-    app: AppRef,
-    version: Option<String>,
-    size: Option<Amount>,
-    last_used: Option<i64>,
-    extensions: Vec<Handled>,
-    content_types: Vec<Handled>,
-    replaces: Vec<AppRef>,
-    replaced_by: Option<AppRef>,
+pub fn app_named(bundle_id: &str) -> AppRef {
+    let Some(path) = launch_services::app_path(bundle_id).filter(|path| path.is_dir()) else {
+        return AppRef::not_installed(bundle_id);
+    };
+    of_bundle(path, Some(bundle_id.to_string()))
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct Handled {
-    key: String,
-    description: Option<String>,
-    state: &'static str,
-    opens_in: Option<String>,
-}
-
-impl AppRef {
-    pub fn installed(name: String, path: PathBuf, bundle_id: Option<String>) -> Self {
-        Self {
-            name,
-            path: Some(path),
-            bundle_id,
-        }
-    }
-
-    pub fn of(bundle_id: &str) -> Self {
-        let path = launch_services::app_path(bundle_id).filter(|path| path.is_dir());
-        Self {
-            name: path
-                .as_deref()
-                .and_then(Path::file_stem)
-                .map(|stem| stem.to_string_lossy().into_owned())
-                .unwrap_or_else(|| friendly_name(bundle_id)),
-            path,
-            bundle_id: Some(bundle_id.to_string()),
-        }
-    }
-}
-
-fn friendly_name(bundle_id: &str) -> String {
-    bundle_id
-        .rsplit('.')
-        .find(|part| !part.is_empty())
-        .unwrap_or(bundle_id)
-        .to_string()
+fn of_bundle(path: PathBuf, bundle_id: Option<String>) -> AppRef {
+    let name = path
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    AppRef::installed(name, path.clone(), Some(path), bundle_id)
 }
 
 pub fn read(key: &str) -> Result<AppDetail, String> {
+    if let Some(name) = package_named(key) {
+        let origin =
+            brew_formulae::origin(name).ok_or_else(|| format!("{name} is not installed"))?;
+        return Ok(AppDetail::of_package(name, origin));
+    }
     autoreleasepool(|_| {
         let rules: DefaultAppRules = declaration::config("default-apps.json", &mut Vec::new());
         let (app, info) = if key.starts_with('/') {
             let path = app_icon::installed_bundle(key)?;
             let info = apps::plist::read(&path.join("Contents/Info.plist"));
             let bundle_id = text(info.as_ref(), "CFBundleIdentifier");
-            let name = path
-                .file_stem()
-                .map(|stem| stem.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            (AppRef::installed(name, path, bundle_id), info)
+            (of_bundle(path, bundle_id), info)
         } else if declares(&rules, key) {
-            let app = AppRef::of(key);
+            let app = app_named(key);
             let info = app
                 .path
                 .as_ref()
@@ -112,9 +69,12 @@ pub fn read(key: &str) -> Result<AppDetail, String> {
             .map(|(kind, _)| kind)
             .partition(|kind| kind.contains('.'));
         Ok(AppDetail {
-            version: version(info.as_ref()),
-            size: measured.map(|(bytes, _)| Amount::new(bytes)),
-            last_used: measured.and_then(|(_, used)| used),
+            origin: Origin {
+                version: version(info.as_ref()),
+                size: measured.map(|(bytes, _)| Amount::new(bytes)),
+                last_used: measured.and_then(|(_, used)| used),
+                ..Origin::default()
+            },
             extensions: extensions
                 .into_iter()
                 .map(|extension| {
@@ -133,13 +93,13 @@ pub fn read(key: &str) -> Result<AppDetail, String> {
                 .replace
                 .iter()
                 .filter(|(_, to)| same(to))
-                .map(|(from, _)| AppRef::of(from))
+                .map(|(from, _)| app_named(from))
                 .collect(),
             replaced_by: rules
                 .replace
                 .iter()
                 .find(|(from, _)| same(from))
-                .map(|(_, to)| AppRef::of(to)),
+                .map(|(_, to)| app_named(to)),
             app,
         })
     })
@@ -199,7 +159,7 @@ fn handled(key: &str, content_type: Option<String>, same: &dyn Fn(&str) -> bool)
         (Some(found), _) if launch_services::UNASSIGNABLE.contains(&found) => ("fixed", None),
         (Some(_), None) => ("unset", None),
         (Some(_), Some(current)) if same(&current) => ("matches", None),
-        (Some(_), Some(current)) => ("other", Some(AppRef::of(&current).name)),
+        (Some(_), Some(current)) => ("other", Some(app_named(&current).name)),
     };
     Handled {
         key: key.to_string(),
