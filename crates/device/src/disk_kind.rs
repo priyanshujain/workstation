@@ -81,7 +81,8 @@ impl Snapshot {
             .flat_map(|category| &category.paths)
             .map(|path| {
                 let used = path.times.accessed.max(path.times.modified);
-                (path.label.clone(), path.path.clone(), path.size, used)
+                let size = self.report.size_without_garbage(&path.path, path.size);
+                (path.label.clone(), path.path.clone(), size, used)
             })
             .collect();
         paths.sort_by_key(|(_, _, size, _)| std::cmp::Reverse(*size));

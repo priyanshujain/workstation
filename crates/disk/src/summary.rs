@@ -28,7 +28,11 @@ pub fn of_report(
     volumes: &[Volume],
     home: Option<&Path>,
 ) -> Vec<Line> {
-    let mut lines = lines(&report.to_audit(), overview, home);
+    let mut audit = report.to_audit();
+    for path in audit.categories.iter_mut().flat_map(|c| &mut c.paths) {
+        path.size = report.size_without_garbage(&path.path, path.size);
+    }
+    let mut lines = lines(&audit, overview, home);
     split_volumes(&mut lines, volumes);
     split_nix_garbage(&mut lines, report.nix_garbage);
     split_docker_build_cache(&mut lines, report.docker_build_cache);

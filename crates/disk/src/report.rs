@@ -156,6 +156,15 @@ impl Report {
         }
     }
 
+    pub fn size_without_garbage(&self, path: &Path, size: u64) -> u64 {
+        let garbage = match path.to_str() {
+            Some("/nix/store") => self.nix_garbage,
+            Some(crate::docker::ENGINE_DATA) => self.docker_build_cache,
+            _ => None,
+        };
+        size.saturating_sub(garbage.unwrap_or(0))
+    }
+
     pub fn to_projects(&self) -> Vec<Project> {
         self.projects
             .iter()

@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::process::Command;
 
-const ENGINE_DATA: &str = "/var/lib/docker";
+pub const ENGINE_DATA: &str = "/var/lib/docker";
 
 pub fn build_cache_bytes() -> Option<u64> {
     if !cfg!(target_os = "linux") || !Path::new(ENGINE_DATA).exists() {
