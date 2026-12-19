@@ -6,13 +6,13 @@ use super::pins::Pins;
 
 pub fn run(target: &Target, inputs: &[String], snapshot: bool, dry_run: bool) -> Result<()> {
     if snapshot {
-        move_snapshot(target)?;
+        move_snapshot(target, dry_run)?;
         return run_apply(target, dry_run);
     }
     sync(target, Some(Pins::Upstream), inputs, dry_run)
 }
 
-fn move_snapshot(target: &Target) -> Result<()> {
+fn move_snapshot(target: &Target, dry_run: bool) -> Result<()> {
     let attr = format!(
         "{}#systemConfigs.{}.options.pacman.snapshot.definitionsWithLocations",
         target.flake, target.host
@@ -57,6 +57,13 @@ fn move_snapshot(target: &Target) -> Result<()> {
     let mut out = updated.join("\n");
     if raw.ends_with('\n') {
         out.push('\n');
+    }
+    if dry_run {
+        println!(
+            "{} would set pacman.snapshot = \"{today}\" in {path}",
+            style("-").dim()
+        );
+        return Ok(());
     }
     std::fs::write(path, out)?;
     println!(
