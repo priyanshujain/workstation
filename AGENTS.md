@@ -3,6 +3,8 @@
 - Do not call the task done until it is fully complete and tested.
 - Done means installed and running on every device it affects, the Mac and Linux, and checked in the installed app.
   Code that is only written, pushed or tested in a browser is not done. PJ verifies on the installed app.
+- Never build a feature or fix in the main thread. Subagents build, test and install it. The main thread only plans,
+  briefs them, checks their result and reports to PJ.
 - Install work in progress from a source build. Never cut a release to install it.
 - Release only after every known problem is fixed, PJ has checked the installed build and a review has passed.
 - Do not dismiss bug as a pre-existing" issue even if it was present before your change. It does not matter, it's still your responsibility to fix it. When you see a bug, fix it. Don't ignore it.
