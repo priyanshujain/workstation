@@ -32,17 +32,26 @@ function dataUrl(host, path, size) {
   return known.get(key)
 }
 
-export function appImage(host, path, points, className = 'app-icon', fallback = 'apps') {
+export function appImage(host, path, points, className = 'app-icon', name = '') {
   const holder = make('span', className)
   holder.style.setProperty('--icon', `${points}px`)
+  const letter = name.trim().charAt(0).toUpperCase()
+  const plain = () => holder.replaceChildren(letter ? make('b', null, letter) : icon('apps'))
   if (!path) {
-    holder.append(icon(fallback))
+    plain()
     return holder
   }
   dataUrl(host, path, points > 32 ? 128 : points > 16 ? 64 : 32).then((url) => {
-    if (!url) return
+    if (!url) {
+      plain()
+      return
+    }
     const image = make('img')
     image.alt = ''
+    image.addEventListener('error', () => {
+      holder.classList.remove('loaded')
+      plain()
+    })
     image.src = url
     holder.replaceChildren(image)
     holder.classList.add('loaded')

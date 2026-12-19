@@ -46,7 +46,7 @@ function fileRow(file) {
 
 export function mergeCard(host, merge, onward) {
   const head = make(onward ? 'button' : 'div', onward ? 'row merge-head link' : 'row merge-head')
-  head.append(merge.app ? appImage(host, merge.app.path, 32) : badge('settings', 'gray', 'badge medium'))
+  head.append(merge.app ? appImage(host, merge.app.path, 32, 'app-icon', merge.app.name) : badge('settings', 'gray', 'badge medium'))
   const who = make('span', 'label', merge.app?.name ?? merge.name)
   const files = merge.files.length === 1 ? '1 file' : `${merge.files.length} files`
   who.append(make('small', null, merge.app && merge.app.name.toLowerCase() !== merge.name ? `${merge.name}, ${files}` : files))

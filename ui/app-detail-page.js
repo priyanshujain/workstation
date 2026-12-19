@@ -20,7 +20,8 @@ export function appLink(host, app, note, value, go) {
   const node = make(opens ? 'button' : 'div', opens ? 'row app link' : 'row app')
   const label = make('span', 'label', app.name)
   if (note) label.append(make('small', null, note))
-  node.append(appImage(host, app.icon ?? app.path, 28, 'app-icon', opens ? 'apps' : 'package'), label)
+  if (app.isApp !== false) node.append(appImage(host, app.icon ?? app.path, 28, 'app-icon', app.name))
+  node.append(label)
   if (value) node.append(make('span', 'value', value))
   if (opens) {
     node.type = 'button'
@@ -45,7 +46,7 @@ function hero(host, found) {
   const node = make('div', 'card hero app-hero')
   const who = make('span', 'who')
   who.append(make('strong', null, found.app.name), make('small', null, found.app.path ? (found.version ? `Version ${found.version}` : 'No version') : 'Not installed. macOS does not know an app with this bundle ID.'))
-  node.append(appImage(host, found.app.path, 64), who)
+  node.append(appImage(host, found.app.path, 64, 'app-icon', found.app.name), who)
   return node
 }
 

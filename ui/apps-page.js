@@ -6,11 +6,11 @@ export function appsPage({ host, go }) {
   let section
   let shown = ''
 
-  function sources(apps) {
+  function sources(apps, suffix = '') {
     return SOURCES.flatMap(([source, title, note]) => {
       const matching = apps.filter((app) => app.source === source)
       if (!matching.length) return []
-      const header = heading(title)
+      const header = heading(`${title}${suffix}`)
       header.append(make('span', 'count', String(matching.length)))
       return [header, ...(note ? [quiet(note)] : []), card(...matching.map((app) => appLink(host, app, app.bundleId, app.detail, go)))]
     })
@@ -51,7 +51,8 @@ export function appsPage({ host, go }) {
       shown = view
       section.replaceChildren(
         ...inventory.problems.map((problem) => quiet(problem)),
-        ...sources(inventory.apps),
+        ...sources(inventory.apps.filter((app) => app.isApp !== false)),
+        ...sources(inventory.apps.filter((app) => app.isApp === false), ' Packages'),
         ...defaults(inventory),
         ...merges(inventory),
       )

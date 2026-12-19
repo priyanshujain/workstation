@@ -9,9 +9,9 @@ const GENERIC_AGENT = ['agent', 'indigo']
 
 const programOf = (tab) => (tab.program ?? '').split('/').pop().replace(/^-/, '').toLowerCase()
 
-function tabIcon({ host, agents }, tab, bundle) {
+function tabIcon({ host, agents }, tab, bundle, app) {
   const program = programOf(tab)
-  if (!program) return appImage(host, bundle, 20, 'app-icon tab-icon')
+  if (!program) return appImage(host, bundle, 20, 'app-icon tab-icon', app)
   const agentLooks = agents.has(program) ? (AGENT_LOOKS[program] ?? GENERIC_AGENT) : null
   const [glyph, colour] = agentLooks ?? (SHELLS.has(program) ? ['terminal', 'shell'] : ['terminal', 'gray'])
   const node = badge(glyph, colour, 'badge tab-icon')
@@ -19,18 +19,18 @@ function tabIcon({ host, agents }, tab, bundle) {
   return node
 }
 
-function tabRow(context, tab, note, bundle) {
+function tabRow(context, tab, note, bundle, app) {
   const node = make('div', 'row tab')
   const label = make('span', 'label')
   label.append(make('span', 'title', tab.title || 'Untitled'), make('small', null, note))
   if (tab.resume) label.append(code(tab.resume))
-  node.append(tabIcon(context, tab, bundle), label)
+  node.append(tabIcon(context, tab, bundle, app), label)
   return node
 }
 
 function groupHeading({ host }, reading) {
   const title = heading(`${reading.app} Tabs`)
-  title.prepend(appImage(host, reading.bundle, 16, 'app-icon heading-icon'))
+  title.prepend(appImage(host, reading.bundle, 16, 'app-icon heading-icon', reading.app))
   title.append(make('span', 'count', String(reading.tabs.length)))
   return title
 }
@@ -39,7 +39,7 @@ function appGroup(context, reading) {
   const title = groupHeading(context, reading)
   if (reading.problem) return [title, card(quiet(reading.problem))]
   if (!reading.tabs.length) return [title, card(quiet('No open tabs.'))]
-  const rows = reading.tabs.slice(0, OPEN_LIMIT).map((tab) => tabRow(context, tab, tab.place, reading.bundle))
+  const rows = reading.tabs.slice(0, OPEN_LIMIT).map((tab) => tabRow(context, tab, tab.place, reading.bundle, reading.app))
   const more = reading.tabs.length > OPEN_LIMIT ? [quiet(`And ${reading.tabs.length - OPEN_LIMIT} more.`)] : []
   return [title, card(...rows), ...more]
 }
@@ -48,7 +48,7 @@ function recentlyClosed(context, found) {
   if (found.closedProblem) return card(quiet(found.closedProblem))
   if (!found.closed.length) return card(quiet('Nothing closed in the last week.'))
   const bundles = new Map(found.apps.map((reading) => [reading.app, reading.bundle]))
-  return card(...found.closed.map((tab) => tabRow(context, tab, `${tab.app}, closed ${ago(tab.closedAt)}`, bundles.get(tab.app))))
+  return card(...found.closed.map((tab) => tabRow(context, tab, `${tab.app}, closed ${ago(tab.closedAt)}`, bundles.get(tab.app), tab.app)))
 }
 
 export const tabsExtras = ({ host }) => {
