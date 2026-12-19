@@ -404,7 +404,7 @@ in
       xdg.configFile."workstation/tabs.json".text = builtins.toJSON { inherit (cfg.tabs) rex safari chromium; };
       services.workstation.tasks.tabs = {
         title = "Tabs";
-        description = "Records the open tabs of the terminal, Safari and Chromium browsers. After a terminal restart it resumes the coding agents that ran in them.";
+        description = "Records the open tabs of the terminal${lib.optionalString isDarwin ", Safari"} and Chromium browsers. After a terminal restart it resumes the coding agents that ran in them.";
         command = [ wsctl "tabs" "record" ];
         interval = lib.mkDefault 60;
       };
