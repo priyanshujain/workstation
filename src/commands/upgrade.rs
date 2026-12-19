@@ -63,6 +63,7 @@ fn move_snapshot(target: &Target, dry_run: bool) -> Result<()> {
             "{} would set pacman.snapshot = \"{today}\" in {path}",
             style("-").dim()
         );
+        println!("  the preview below uses the current pin");
         return Ok(());
     }
     std::fs::write(path, out)?;
