@@ -120,8 +120,8 @@ fn bundle_of(app: &str) -> Option<PathBuf> {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn bundle_of(_app: &str) -> Option<PathBuf> {
-    None
+fn bundle_of(app: &str) -> Option<PathBuf> {
+    crate::desktop_apps::icon_named(app)
 }
 
 fn recently_closed() -> anyhow::Result<Vec<Closed>> {

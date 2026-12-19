@@ -21,11 +21,17 @@ pub fn from_home_manager() -> Vec<DesktopApp> {
     installed_in(&home_share())
 }
 
-pub fn icons_by_package() -> BTreeMap<String, PathBuf> {
-    let apps: Vec<DesktopApp> = installed_in(Path::new(SYSTEM_SHARE))
-        .into_iter()
-        .filter(|app| app.icon.is_some())
-        .collect();
+pub fn icon_named(name: &str) -> Option<PathBuf> {
+    let name = name.to_lowercase();
+    let mut apps = from_home_manager();
+    apps.extend(installed_in(Path::new(SYSTEM_SHARE)));
+    apps.into_iter()
+        .filter(|app| app.name.to_lowercase().split(' ').next() == Some(&name))
+        .find_map(|app| app.icon)
+}
+
+pub fn by_package() -> BTreeMap<String, Option<PathBuf>> {
+    let apps = installed_in(Path::new(SYSTEM_SHARE));
     if apps.is_empty() {
         return BTreeMap::new();
     }
@@ -38,14 +44,12 @@ pub fn icons_by_package() -> BTreeMap<String, PathBuf> {
         return BTreeMap::new();
     };
     let owners = String::from_utf8_lossy(&output.stdout);
-    let mut icons = BTreeMap::new();
+    let mut icons: BTreeMap<String, Option<PathBuf>> = BTreeMap::new();
     for (file, package) in owners.lines().filter_map(owner) {
-        if let Some(app) = apps.iter().find(|app| app.file == Path::new(file))
-            && let Some(icon) = &app.icon
-        {
-            icons
-                .entry(package.to_string())
-                .or_insert_with(|| icon.clone());
+        let app = apps.iter().find(|app| app.file == Path::new(file));
+        let icon = icons.entry(package.to_string()).or_default();
+        if icon.is_none() {
+            *icon = app.and_then(|app| app.icon.clone());
         }
     }
     icons

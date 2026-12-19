@@ -24,6 +24,7 @@ pub struct PackageInventory {
 #[serde(rename_all = "camelCase")]
 struct Package {
     name: String,
+    is_app: bool,
     icon: Option<PathBuf>,
     source: &'static str,
     detail: Option<String>,
@@ -46,12 +47,15 @@ impl PackageInventory {
             &query("-Q", &mut problems),
             declared.as_ref(),
         );
-        let mut icons = desktop_apps::icons_by_package();
+        let mut desktop = desktop_apps::by_package();
         for app in &mut apps {
-            app.icon = icons.remove(&app.name);
+            if let Some(icon) = desktop.remove(&app.name) {
+                app.is_app = true;
+                app.icon = icon;
+            }
         }
         apps.extend(home_apps());
-        apps.sort_by_key(|app| (app.icon.is_none(), app.name.to_lowercase()));
+        apps.sort_by_key(|app| app.name.to_lowercase());
         let merges: BTreeMap<String, Declared> = config("merges.json", &mut problems);
         Self {
             apps,
@@ -98,6 +102,7 @@ fn packages(
 ) -> Vec<Package> {
     let package = |name: &str, source, detail: &str| Package {
         name: name.to_string(),
+        is_app: false,
         icon: None,
         source,
         detail: Some(detail.to_string()),
@@ -127,6 +132,7 @@ fn home_apps() -> Vec<Package> {
         .into_iter()
         .map(|app| Package {
             name: app.name,
+            is_app: true,
             icon: app.icon,
             source: "home-manager",
             detail: None,
