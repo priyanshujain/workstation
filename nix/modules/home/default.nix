@@ -347,7 +347,9 @@ in
       xdg.configFile."workstation/tasks.json".text = builtins.toJSON { inherit (cfg) tasks; };
       services.workstation.tasks.disk = {
         title = "Disk";
-        description = "Measures disk use for the disk report. It skips folders that macOS would ask permission to open.";
+        description = "Measures disk use for the disk report."
+          + lib.optionalString isDarwin " It skips folders that macOS would ask permission to open."
+          + lib.optionalString isLinux " It measures as root when sudo needs no password.";
         command = [ wsctl "disk" "refresh" ];
         interval = lib.mkDefault (6 * 60 * 60);
       };
