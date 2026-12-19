@@ -1,16 +1,16 @@
 import { appLink, appPageId, typeCount } from './app-detail-page.js'
-import { SOURCES, loadInventory, mergeCard } from './app-declarations.js'
+import { SOURCES, loadInventory, mergeCard, sourceOf } from './app-declarations.js'
 import { card, heading, make, quiet } from './elements.js'
 
 export function appsPage({ host, go }) {
   let section
   let shown = ''
 
-  function sources(apps, suffix = '') {
+  function sources(apps) {
     return SOURCES.flatMap(([source, title, note]) => {
       const matching = apps.filter((app) => app.source === source)
       if (!matching.length) return []
-      const header = heading(`${title}${suffix}`)
+      const header = heading(title)
       header.append(make('span', 'count', String(matching.length)))
       return [header, ...(note ? [quiet(note)] : []), card(...matching.map((app) => appLink(host, app, app.bundleId, app.detail, go)))]
     })
@@ -34,12 +34,19 @@ export function appsPage({ host, go }) {
     return [heading('Merged App Settings'), quiet('Apps write these files themselves. Workstation merges the declared settings back in on every apply.'), stack]
   }
 
+  function packages(inventory) {
+    if (!inventory.packages.length) return []
+    const header = heading('Packages')
+    header.append(make('span', 'count', String(inventory.packages.length)))
+    return [header, card(...inventory.packages.map((app) => appLink(host, app, sourceOf(app)[1], app.detail, go)))]
+  }
+
   return {
     id: 'apps',
     title: 'Apps',
     icon: 'apps',
     colour: 'indigo',
-    keywords: 'applications packages dependencies installed declared home manager homebrew cask pacman aur app store default apps file types merged settings',
+    keywords: 'applications packages dependencies installed declared home manager homebrew cask formula pacman aur app store default apps file types merged settings',
     every: 60000,
     mount(target) {
       section = target
@@ -51,10 +58,10 @@ export function appsPage({ host, go }) {
       shown = view
       section.replaceChildren(
         ...inventory.problems.map((problem) => quiet(problem)),
-        ...sources(inventory.apps.filter((app) => app.isApp !== false)),
-        ...sources(inventory.apps.filter((app) => app.isApp === false), ' Packages'),
+        ...sources(inventory.apps),
         ...defaults(inventory),
         ...merges(inventory),
+        ...packages(inventory),
       )
     },
   }
