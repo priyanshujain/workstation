@@ -1,6 +1,6 @@
 import { element, make } from './elements.js'
 
-const STATE_WORDS = { connecting: 'connecting…', offline: 'offline' }
+const STATE_WORDS = { connecting: 'connecting…', offline: 'unavailable' }
 
 const holder = element('device-picker')
 const picker = element('device')

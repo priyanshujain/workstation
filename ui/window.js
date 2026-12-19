@@ -218,7 +218,7 @@ async function readDevices() {
 function drawDevices() {
   const device = deviceNamed(selected.host.device)
   if (device && picking === null) element('device').value = device.id
-  const problem = current && current.page !== home && device?.state === 'offline' ? `${device.name} is offline: ${device.problem}` : ''
+  const problem = current && current.page !== home && device?.state === 'offline' ? `${device.name} is unavailable: ${device.problem}` : ''
   setText(offline, problem)
   offline.hidden = !problem
 }
