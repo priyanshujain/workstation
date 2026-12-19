@@ -38,8 +38,12 @@ in
     onActivation.cleanup = cleanup;
   };
 
-  config = lib.mkIf (config.pacman.snapshot != null) {
-    environment.etc."pacman.d/mirrorlist" = {
+  config.environment.etc = {
+    "workstation/packages.json".text = builtins.toJSON {
+      pacman = config.pacman.packages;
+      aur = builtins.attrNames config.aur.packages;
+    };
+    "pacman.d/mirrorlist" = lib.mkIf (config.pacman.snapshot != null) {
       text = "Server = https://archive.archlinux.org/repos/${
         builtins.replaceStrings [ "-" ] [ "/" ] config.pacman.snapshot
       }/$repo/os/$arch\n";
