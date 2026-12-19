@@ -32,6 +32,10 @@ function dataUrl(host, path, size) {
   return known.get(key)
 }
 
+export function forgetIcons(device) {
+  for (const key of known.keys()) if (key.startsWith(`${device} `)) known.delete(key)
+}
+
 export function appImage(host, path, points, className = 'app-icon', name = '') {
   const holder = make('span', className)
   holder.style.setProperty('--icon', `${points}px`)

@@ -1,4 +1,5 @@
 import { appDetailPage, appTitle, isAppPage } from './app-detail-page.js'
+import { forgetIcons } from './app-icons.js'
 import { appsPage } from './apps-page.js'
 import { deviceNamed, isDevice, onPick, showDevices } from './device-picker.js'
 import { diskKindPage } from './disk-kind-page.js'
@@ -34,6 +35,7 @@ const lastRefresh = new Map()
 const refreshing = new Set()
 const links = new Map()
 const scrolls = new Map()
+const sessions = new Map()
 let trail = []
 let at = -1
 let current = null
@@ -61,10 +63,10 @@ function contextOf(device) {
   return contexts.get(device)
 }
 
-function pageTitle(id, { pages, jobs }) {
+function pageTitle(id, { pages, jobs, host }) {
   if (pages.get(id)?.title) return pages.get(id).title
   if (id.startsWith(JOB_PAGE)) return jobs.named(id.slice(JOB_PAGE.length))?.title ?? 'Job'
-  return isAppPage(id) ? appTitle(id) : id.slice(KIND_PAGE.length)
+  return isAppPage(id) ? appTitle(id, host) : id.slice(KIND_PAGE.length)
 }
 
 function link(id, label, glyph, colour) {
@@ -208,8 +210,45 @@ function drawJobLinks() {
   if (current?.page.id.startsWith(JOB_PAGE)) drawTitle()
 }
 
+async function startOver(device) {
+  const old = contextOf(device)
+  const isShown = current?.context === old
+  forgetIcons(device)
+  contexts.delete(device)
+  const fresh = contextOf(device)
+  await fresh.jobs.refresh()
+  if (isShown && current.context === old) {
+    const page = pageFor(trail[at].id, fresh)
+    if (page !== home) {
+      sectionFor(page).hidden = true
+      await refresh(page)
+      scrolls.set(page, body.scrollTop)
+    }
+    if (current.context === old) present(trail[at], false, true)
+  } else if (selected === old) {
+    selected = fresh
+  }
+  for (const page of old.pages.values()) {
+    if (page === home) continue
+    sections.get(page)?.remove()
+    sections.delete(page)
+  }
+  refresh(home)
+}
+
+async function followSessions(known) {
+  for (const { id, state, session } of known) {
+    if (state !== 'connected' || sessions.get(id) === session) continue
+    if ([...contextOf(id).pages.values()].some((page) => page.isBusy?.())) continue
+    const isFirst = !sessions.has(id)
+    sessions.set(id, session)
+    if (!isFirst) await startOver(id)
+  }
+}
+
 async function readDevices() {
   const known = await devices()
+  await followSessions(known)
   showDevices(known, picking ?? selected.host.device)
   if (!isDevice(selected.host.device)) go('home', THIS_MAC)
   drawDevices()

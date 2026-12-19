@@ -157,6 +157,7 @@ export function diskKindPage(name, { host }) {
   return {
     id: `disk-${name}`,
     every: null,
+    isBusy: () => cleaning,
     mount(target) {
       section = target
       summary = make('div')
