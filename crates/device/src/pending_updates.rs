@@ -17,10 +17,10 @@ pub fn load() -> Option<PendingUpdates> {
             package.installed != package.latest
         }),
         skipped: [
-            skipped(&report.inputs),
-            skipped(&report.packages),
-            skipped(&report.vulnerabilities),
-            skipped(&report.advisories),
+            skipped(&report.inputs, "flake inputs"),
+            skipped(&report.packages, "packages"),
+            skipped(&report.vulnerabilities, "Nix packages matching CVEs"),
+            skipped(&report.advisories, "security advisories"),
         ]
         .concat(),
         advisories: match report.advisories {
@@ -30,10 +30,10 @@ pub fn load() -> Option<PendingUpdates> {
     })
 }
 
-fn skipped<T>(part: &Part<T>) -> Vec<String> {
+fn skipped<T>(part: &Part<T>, name: &str) -> Vec<String> {
     match part {
         Part::Checked { skipped, .. } => skipped.clone(),
-        Part::Failed { .. } => Vec::new(),
+        Part::Failed { .. } => vec![name.to_string()],
     }
 }
 
