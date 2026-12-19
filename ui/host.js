@@ -32,3 +32,5 @@ export function hostOf(device) {
     openAdvisory: (url) => invoke('open_advisory', { device, url }),
   }
 }
+
+export const thisMac = hostOf('')
