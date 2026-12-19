@@ -32,11 +32,11 @@ function dataUrl(host, path, size) {
   return known.get(key)
 }
 
-export function appImage(host, path, points, className = 'app-icon') {
+export function appImage(host, path, points, className = 'app-icon', fallback = 'apps') {
   const holder = make('span', className)
   holder.style.setProperty('--icon', `${points}px`)
   if (!path) {
-    holder.append(icon('apps'))
+    holder.append(icon(fallback))
     return holder
   }
   dataUrl(host, path, points > 32 ? 128 : points > 16 ? 64 : 32).then((url) => {

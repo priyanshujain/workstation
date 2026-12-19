@@ -7,6 +7,8 @@ mod app_inventory;
 pub mod attention;
 mod backup_sets;
 mod declaration;
+#[cfg(not(target_os = "macos"))]
+mod desktop_apps;
 pub mod disk_clean;
 mod disk_kind;
 pub mod disk_usage;

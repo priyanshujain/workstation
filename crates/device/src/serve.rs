@@ -7,13 +7,18 @@ use std::time::Duration;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::remote::Remote;
 use crate::request::{Request, answer};
 
 const UNKNOWN_METHOD: i32 = -32601;
 const LONGEST_IDLE: Duration = Duration::from_secs(15 * 60);
 const FAILED: i32 = -32000;
 
-pub fn serve(input: impl BufRead + Send + 'static, output: impl Write + Send) {
+pub fn serve(
+    input: impl BufRead + Send + 'static,
+    output: impl Write + Send,
+    root: Option<Remote>,
+) {
     let (heard, lines) = mpsc::channel();
     std::thread::spawn(move || {
         for line in input.split(b'\n').map_while(Result::ok) {
@@ -49,7 +54,7 @@ pub fn serve(input: impl BufRead + Send + 'static, output: impl Write + Send) {
                 }
             };
             busy.fetch_add(1, Ordering::Relaxed);
-            let (send, busy) = (&send, &busy);
+            let (send, busy, root) = (&send, &busy, &root);
             scope.spawn(move || {
                 let progress = |text: String| {
                     send(json!({
@@ -58,7 +63,11 @@ pub fn serve(input: impl BufRead + Send + 'static, output: impl Write + Send) {
                         "params": { "id": id, "text": text },
                     }));
                 };
-                send(match answer(request, None, &progress) {
+                let found = match root {
+                    Some(root) if request.reads_as_root() => root.ask(&request, &progress),
+                    _ => answer(request, None, &progress),
+                };
+                send(match found {
                     Ok(result) => json!({ "jsonrpc": "2.0", "id": id, "result": result }),
                     Err(problem) => failure(&id, FAILED, &problem),
                 });

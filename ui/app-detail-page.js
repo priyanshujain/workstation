@@ -20,7 +20,7 @@ export function appLink(host, app, note, value, go) {
   const node = make(opens ? 'button' : 'div', opens ? 'row app link' : 'row app')
   const label = make('span', 'label', app.name)
   if (note) label.append(make('small', null, note))
-  node.append(appImage(host, app.path, 28), label)
+  node.append(appImage(host, app.icon ?? app.path, 28, 'app-icon', opens ? 'apps' : 'package'), label)
   if (value) node.append(make('span', 'value', value))
   if (opens) {
     node.type = 'button'

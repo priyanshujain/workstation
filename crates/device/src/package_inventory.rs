@@ -5,10 +5,10 @@ use std::process::Command;
 use serde::{Deserialize, Serialize};
 
 use crate::declaration::config;
+use crate::desktop_apps;
 use crate::merged_settings::{self, Declared, MergedSettings};
 
 const DECLARED: &str = "/etc/workstation/packages.json";
-const HOME_APPS: &str = "nix/profiles/home-manager/home-path/share/applications";
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -24,8 +24,7 @@ pub struct PackageInventory {
 #[serde(rename_all = "camelCase")]
 struct Package {
     name: String,
-    path: Option<PathBuf>,
-    bundle_id: Option<String>,
+    icon: Option<PathBuf>,
     source: &'static str,
     detail: Option<String>,
 }
@@ -47,8 +46,12 @@ impl PackageInventory {
             &query("-Q", &mut problems),
             declared.as_ref(),
         );
+        let mut icons = desktop_apps::icons_by_package();
+        for app in &mut apps {
+            app.icon = icons.remove(&app.name);
+        }
         apps.extend(home_apps());
-        apps.sort_by_key(|app| app.name.to_lowercase());
+        apps.sort_by_key(|app| (app.icon.is_none(), app.name.to_lowercase()));
         let merges: BTreeMap<String, Declared> = config("merges.json", &mut problems);
         Self {
             apps,
@@ -95,8 +98,7 @@ fn packages(
 ) -> Vec<Package> {
     let package = |name: &str, source, detail: &str| Package {
         name: name.to_string(),
-        path: None,
-        bundle_id: None,
+        icon: None,
         source,
         detail: Some(detail.to_string()),
     };
@@ -121,32 +123,15 @@ fn packages(
 }
 
 fn home_apps() -> Vec<Package> {
-    let folder = wsctl_core::paths::state_home().join(HOME_APPS);
-    std::fs::read_dir(folder)
+    desktop_apps::from_home_manager()
         .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
-        .filter_map(|entry| desktop_name(&entry))
-        .map(|name| Package {
-            name,
-            path: None,
-            bundle_id: None,
+        .map(|app| Package {
+            name: app.name,
+            icon: app.icon,
             source: "home-manager",
             detail: None,
         })
         .collect()
-}
-
-fn desktop_name(entry: &str) -> Option<String> {
-    let section = entry.split("[Desktop Entry]").nth(1)?;
-    let lines = || section.lines().take_while(|line| !line.starts_with('['));
-    if lines().any(|line| line.trim() == "NoDisplay=true") {
-        return None;
-    }
-    lines()
-        .find_map(|line| line.strip_prefix("Name="))
-        .map(|name| name.trim().to_string())
 }
 
 #[cfg(test)]

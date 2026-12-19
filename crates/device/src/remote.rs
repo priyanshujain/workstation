@@ -36,7 +36,7 @@ enum Link {
 
 struct Connection {
     ssh: Mutex<Child>,
-    input: Mutex<ChildStdin>,
+    input: Mutex<Option<ChildStdin>>,
     answered: AtomicBool,
     next: AtomicU64,
     waiting: Mutex<Waiting>,
@@ -55,6 +55,15 @@ enum Reply {
 impl Remote {
     pub fn new(host: String) -> Self {
         Self::reached_by(host, ssh)
+    }
+
+    pub fn root_here() -> Self {
+        Self::reached_by("this machine".into(), |_| {
+            let wsctl = std::env::current_exe().unwrap_or_else(|_| "wsctl".into());
+            let mut command = disk::elevation::as_root(&wsctl);
+            command.arg("serve");
+            command
+        })
     }
 
     fn reached_by(host: String, command: fn(&str) -> Command) -> Self {
@@ -115,9 +124,8 @@ impl Remote {
 
 impl Drop for Connection {
     fn drop(&mut self) {
-        let mut ssh = lock(&self.ssh);
-        let _ = ssh.kill();
-        let _ = ssh.wait();
+        self.hang_up();
+        let _ = lock(&self.ssh).wait();
     }
 }
 
@@ -133,7 +141,7 @@ impl Connection {
         let errors = child.stderr.take().expect("stderr is piped");
         let connection = Arc::new(Self {
             ssh: Mutex::new(child),
-            input: Mutex::new(input),
+            input: Mutex::new(Some(input)),
             answered: AtomicBool::new(false),
             next: AtomicU64::new(1),
             waiting: Mutex::new(Waiting::Open(HashMap::new())),
@@ -168,13 +176,15 @@ impl Connection {
             Waiting::Open(waiting) => waiting.insert(id, reply),
             Waiting::Closed(problem) => return Err(closed(problem)),
         };
-        let _ = writeln!(lock(&self.input), "{message}");
+        if let Some(input) = &mut *lock(&self.input) {
+            let _ = writeln!(input, "{message}");
+        }
         loop {
             let reply = if request.takes_long() {
                 replies.recv().map_err(|_| closed(&None))?
             } else {
                 replies.recv_timeout(LONGEST_SILENCE).map_err(|_| {
-                    let _ = lock(&self.ssh).kill();
+                    self.hang_up();
                     "the device stopped answering".to_string()
                 })?
             };
@@ -183,6 +193,11 @@ impl Connection {
                 Reply::Done(result) => return result,
             }
         }
+    }
+
+    fn hang_up(&self) {
+        lock(&self.input).take();
+        let _ = lock(&self.ssh).kill();
     }
 
     fn deliver(&self, mut message: Value) {

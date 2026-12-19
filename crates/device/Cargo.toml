@@ -10,6 +10,7 @@ description = "What one machine reports and does for Workstation, here or over S
 agents.workspace = true
 anyhow.workspace = true
 backup.workspace = true
+base64 = "0.22"
 dirs.workspace = true
 disk.workspace = true
 serde.workspace = true
@@ -21,7 +22,6 @@ wsctl-core.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 apps.workspace = true
-base64 = "0.22"
 display.workspace = true
 libc = "0.2"
 objc2 = "0.6"

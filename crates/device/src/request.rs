@@ -38,6 +38,13 @@ impl Request {
         matches!(self, Self::Clean { .. })
     }
 
+    pub fn reads_as_root(&self) -> bool {
+        matches!(
+            self,
+            Self::DiskKind { .. } | Self::PlanClean { .. } | Self::Clean { .. }
+        )
+    }
+
     pub fn takes_long(&self) -> bool {
         self.deletes() || matches!(self, Self::PlanClean { .. })
     }
@@ -120,6 +127,7 @@ mod apps {
 
 #[cfg(not(target_os = "macos"))]
 mod apps {
+    use crate::desktop_apps;
     use crate::package_inventory::PackageInventory;
 
     const MACOS_ONLY: &str = "only macOS devices report this";
@@ -128,8 +136,8 @@ mod apps {
         PackageInventory::read()
     }
 
-    pub fn icon(_path: &str, _size: u32) -> Result<(), String> {
-        Err(MACOS_ONLY.into())
+    pub fn icon(path: &str, _size: u32) -> Result<String, String> {
+        desktop_apps::data_url(path)
     }
 
     pub fn detail(_key: &str) -> Result<(), String> {
