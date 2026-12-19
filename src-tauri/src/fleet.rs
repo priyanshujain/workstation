@@ -21,6 +21,7 @@ pub struct Device {
     pub id: String,
     pub name: String,
     state: &'static str,
+    session: u64,
     problem: Option<String>,
 }
 
@@ -35,6 +36,7 @@ pub fn devices() -> Vec<Device> {
         id: THIS_MAC.into(),
         name: device::system_info::hostname().unwrap_or_else(|| "This Mac".into()),
         state: "connected",
+        session: 1,
         problem: None,
     };
     let others = remotes().into_iter().map(|remote| {
@@ -47,6 +49,7 @@ pub fn devices() -> Vec<Device> {
             id: remote.host().into(),
             name: remote.host().into(),
             state,
+            session: remote.sessions(),
             problem,
         }
     });

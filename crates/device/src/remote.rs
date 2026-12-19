@@ -11,6 +11,7 @@ use crate::request::Request;
 
 const LONGEST_SILENCE: Duration = Duration::from_secs(90);
 const RETRY_AFTER: Duration = Duration::from_secs(20);
+const CLOSED: &str = "the connection closed";
 const SSH_FAILED: i32 = 255;
 const NO_COMMAND: i32 = 127;
 const WRONG_USAGE: i32 = 2;
@@ -19,6 +20,7 @@ pub struct Remote {
     host: String,
     command: fn(&str) -> Command,
     link: Mutex<Link>,
+    sessions: AtomicU64,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -71,6 +73,7 @@ impl Remote {
             host,
             command,
             link: Mutex::new(Link::Unused),
+            sessions: AtomicU64::new(0),
         }
     }
 
@@ -92,7 +95,16 @@ impl Remote {
     }
 
     pub fn ask(&self, request: &Request, progress: &dyn Fn(String)) -> Result<Value, String> {
-        self.connection()?.ask(request, progress)
+        let connection = self.connection()?;
+        let answer = connection.ask(request, progress);
+        if request.can_repeat() && answer == Err(CLOSED.into()) && connection.ended_cleanly() {
+            return self.connection()?.ask(request, progress);
+        }
+        answer
+    }
+
+    pub fn sessions(&self) -> u64 {
+        self.sessions.load(Ordering::Relaxed)
     }
 
     fn connection(&self) -> Result<Arc<Connection>, String> {
@@ -107,6 +119,7 @@ impl Remote {
         }
         match Connection::open((self.command)(&self.host), self.host.clone()) {
             Ok(connection) => {
+                self.sessions.fetch_add(1, Ordering::Relaxed);
                 *link = Link::Open(connection.clone());
                 Ok(connection)
             }
@@ -195,6 +208,10 @@ impl Connection {
         }
     }
 
+    fn ended_cleanly(&self) -> bool {
+        matches!(*lock(&self.waiting), Waiting::Closed(None))
+    }
+
     fn hang_up(&self) {
         lock(&self.input).take();
         let _ = lock(&self.ssh).kill();
@@ -258,9 +275,7 @@ fn settle(link: &mut Link) {
 }
 
 fn closed(problem: &Option<String>) -> String {
-    problem
-        .clone()
-        .unwrap_or_else(|| "the connection closed".into())
+    problem.clone().unwrap_or_else(|| CLOSED.into())
 }
 
 fn ssh(host: &str) -> Command {
@@ -379,6 +394,28 @@ mod tests {
         }
 
         assert_eq!(ask(&remote), Ok("yes".into()));
+    }
+
+    #[test]
+    fn a_request_the_old_process_never_read_is_asked_again_but_a_clean_is_not() {
+        let folder = tempfile::tempdir().unwrap();
+        let once = folder.path().join("once").display().to_string();
+        let remote = Remote::reached_by(once, |once| {
+            shell(&format!(
+                r#"[ -e {once} ] || {{ touch {once}; read line; exit 0; }}
+                read line; echo '{{"id":1,"result":"yes"}}'; cat >/dev/null"#
+            ))
+        });
+        assert_eq!(ask(&remote), Ok("yes".into()));
+        assert_eq!(remote.sessions(), 2);
+
+        let clean = Request::Clean {
+            kind: "Logs".into(),
+            paths: Vec::new(),
+        };
+        let quits = Remote::reached_by("there".into(), |_| shell("read line"));
+        assert_eq!(quits.ask(&clean, &|_| {}), Err(CLOSED.into()));
+        assert_eq!(quits.sessions(), 1);
     }
 
     #[test]
