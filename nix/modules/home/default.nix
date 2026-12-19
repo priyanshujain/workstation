@@ -11,7 +11,7 @@ let
   wsctl = if installedInApp then "${app}/wsctl" else lib.getExe cfg.package;
   appCommands = pkgs.runCommand "wsctl-in-app" { } ''
     mkdir -p $out/bin
-    ln -s ${app}/wsctl ${app}/wsctl-askpass $out/bin/
+    ln -s ${app}/wsctl ${app}/wsctl-askpass ${app}/wsctl-defaults $out/bin/
   '';
   agentSource = lib.types.submodule {
     options = {
