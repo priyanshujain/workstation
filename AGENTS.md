@@ -1,6 +1,10 @@
 ## Project Guidelines
 
 - Do not call the task done until it is fully complete and tested.
+- Done means installed and running on every device it affects, the Mac and Linux, and checked in the installed app.
+  Code that is only written, pushed or tested in a browser is not done. PJ verifies on the installed app.
+- Install work in progress from a source build. Never cut a release to install it.
+- Release only after every known problem is fixed, PJ has checked the installed build and a review has passed.
 - Do not dismiss bug as a pre-existing" issue even if it was present before your change. It does not matter, it's still your responsibility to fix it. When you see a bug, fix it. Don't ignore it.
 - Do not write too much to readme, just project info and install command. Keep it simple and to the point.
 - Never leave anything lingering. Every change, dirty file and untracked file in every repo you touch is resolved
