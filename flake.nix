@@ -40,9 +40,17 @@
             if released "clipsync"
             then pkgs.callPackage ./nix/clipboard-release.nix { }
             else clipboard-source;
-          remote-docker = pkgs.callPackage ./nix/remote-docker.nix { };
+          remote-docker-source = pkgs.callPackage ./nix/remote-docker.nix { };
+          remote-docker =
+            if released "docker-proxy"
+            then pkgs.callPackage ./nix/remote-docker-release.nix { }
+            else pkgs.callPackage ./nix/remote-docker.nix { };
         } // nixpkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isDarwin {
-          workstation-app = pkgs.callPackage ./nix/app.nix { src = self; inherit wsctl; };
+          workstation-app-source = pkgs.callPackage ./nix/app.nix { src = self; inherit wsctl; };
+          workstation-app =
+            if released "workstation-app"
+            then pkgs.callPackage ./nix/app-release.nix { inherit wsctl; }
+            else pkgs.callPackage ./nix/app.nix { src = self; inherit wsctl; };
         } // nixpkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
           share-relay-image = pkgs.dockerTools.buildLayeredImage {
             name = "share-relay";
