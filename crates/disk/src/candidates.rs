@@ -6,7 +6,7 @@ use anyhow::{Result, bail};
 use crate::cleanup::{CleanAction, Measure, Size, Target, measure};
 use crate::conventions::{Kind, Places, Recovery};
 use crate::liveness::Liveness;
-use crate::offers::{ids, offers};
+use crate::offers::{DOCKER_BUILD_CACHE_ID, NIX_GARBAGE_ID, ids, offers};
 use crate::util::format_size;
 
 pub struct Candidate {
@@ -16,7 +16,9 @@ pub struct Candidate {
 }
 
 pub fn discover(closed: &[PathBuf]) -> Vec<Candidate> {
-    let projects = crate::report::load(SystemTime::now())
+    let report = crate::report::load(SystemTime::now());
+    let projects = report
+        .as_ref()
         .map(|report| report.to_projects())
         .unwrap_or_default();
     let targets = Places::current()
@@ -25,10 +27,17 @@ pub fn discover(closed: &[PathBuf]) -> Vec<Candidate> {
     ids(&targets)
         .into_iter()
         .zip(targets)
-        .map(|(id, target)| Candidate {
-            id,
-            comes_back: recovery_of(&target.name).label(),
-            target,
+        .map(|(id, target)| {
+            let known = report.as_ref().and_then(|report| match id.as_str() {
+                NIX_GARBAGE_ID => report.nix_garbage,
+                DOCKER_BUILD_CACHE_ID => report.docker_build_cache,
+                _ => None,
+            });
+            Candidate {
+                comes_back: recovery_of(&target.name).label(),
+                target: target.of_size(known),
+                id,
+            }
         })
         .collect()
 }

@@ -207,6 +207,13 @@ impl Target {
 
     /// A target nothing can size up front: what a command prunes is only known
     /// once it has run.
+    pub fn of_size(mut self, bytes: Option<u64>) -> Self {
+        if let Some(bytes) = bytes {
+            self.size = Size::known(bytes);
+        }
+        self
+    }
+
     pub fn unknown(
         name: impl Into<String>,
         description: impl Into<String>,

@@ -4,6 +4,8 @@ use crate::cleanup::{CleanAction, Measure, Target};
 use crate::conventions::{self, Kind, Places};
 use crate::projects::Project;
 
+pub const NIX_GARBAGE_ID: &str = "nix-store-garbage";
+pub const DOCKER_BUILD_CACHE_ID: &str = "docker-build-cache";
 pub const LOG_IDLE_DAYS: u64 = 30;
 
 pub fn offers(places: &Places, closed: &[PathBuf], projects: &[Project]) -> Vec<Target> {
@@ -39,6 +41,18 @@ pub fn offers(places: &Places, closed: &[PathBuf], projects: &[Project]) -> Vec<
             "Nix store > garbage",
             "Store paths no generation or GC root uses",
             CleanAction::RunCommand("nix-collect-garbage".into(), Vec::new()),
+        ));
+    }
+    if cfg!(target_os = "linux") && on_path("docker") {
+        targets.push(Target::unknown(
+            "Docker > build cache",
+            "Build steps no running build uses",
+            CleanAction::RunCommand(
+                "docker".into(),
+                ["builder", "prune", "--all", "--force"]
+                    .map(String::from)
+                    .to_vec(),
+            ),
         ));
     }
     targets

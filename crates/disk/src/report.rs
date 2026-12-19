@@ -30,6 +30,8 @@ pub struct Report {
     pub projects: Vec<ProjectSnap>,
     #[serde(default)]
     pub nix_garbage: Option<u64>,
+    #[serde(default)]
+    pub docker_build_cache: Option<u64>,
     /// Folders only root can open, sized by the last walk that ran under sudo.
     pub root_only: Vec<(PathBuf, u64)>,
     /// Unix seconds of that walk.
@@ -502,6 +504,7 @@ pub fn finish(
 ) -> Report {
     let mut report = from_audit(audit, projects, now);
     report.nix_garbage = crate::nix::garbage_bytes();
+    report.docker_build_cache = crate::docker::build_cache_bytes();
     if crate::invoker::Invoker::under_sudo().is_some() {
         report.root_only = root_only;
         report.root_only_at = Some(report.generated_at);
@@ -579,6 +582,7 @@ pub fn from_audit(audit: Audit, projects: Vec<Project>, now: SystemTime) -> Repo
         categories,
         projects,
         nix_garbage: None,
+        docker_build_cache: None,
         root_only: Vec::new(),
         root_only_at: None,
         kind_measured: Default::default(),
@@ -678,6 +682,7 @@ mod tests {
         Report {
             schema: SCHEMA,
             nix_garbage: None,
+            docker_build_cache: None,
             root_only: Vec::new(),
             root_only_at: None,
             kind_measured: Default::default(),
@@ -704,6 +709,7 @@ mod tests {
         let report = Report {
             schema: SCHEMA,
             nix_garbage: None,
+            docker_build_cache: None,
             root_only: Vec::new(),
             root_only_at: None,
             kind_measured: Default::default(),
@@ -757,6 +763,7 @@ mod tests {
         let report = Report {
             schema: SCHEMA,
             nix_garbage: None,
+            docker_build_cache: None,
             root_only: Vec::new(),
             root_only_at: None,
             kind_measured: Default::default(),
@@ -1114,6 +1121,7 @@ mod tests {
         let report = Report {
             schema: SCHEMA,
             nix_garbage: None,
+            docker_build_cache: None,
             root_only: Vec::new(),
             root_only_at: None,
             kind_measured: Default::default(),

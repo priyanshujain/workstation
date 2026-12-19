@@ -43,6 +43,9 @@ pub fn refresh_kinds(
     if wanted(Kind::Nix.label()) {
         report.nix_garbage = crate::nix::garbage_bytes();
     }
+    if wanted(Kind::AppData.label()) {
+        report.docker_build_cache = crate::docker::build_cache_bytes();
+    }
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());

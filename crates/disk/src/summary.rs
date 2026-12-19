@@ -31,6 +31,7 @@ pub fn of_report(
     let mut lines = lines(&report.to_audit(), overview, home);
     split_volumes(&mut lines, volumes);
     split_nix_garbage(&mut lines, report.nix_garbage);
+    split_docker_build_cache(&mut lines, report.docker_build_cache);
     if let Some(at) = report.root_only_at
         && at != report.generated_at
     {
@@ -162,23 +163,52 @@ pub fn split_volumes(lines: &mut Vec<Line>, volumes: &[Volume]) {
     lines.splice(index..index, named);
 }
 
+pub const NIX_GARBAGE: &str = "Nix garbage";
+pub const DOCKER_BUILD_CACHE: &str = "Docker build cache";
+
 pub fn split_nix_garbage(lines: &mut Vec<Line>, garbage: Option<u64>) {
-    let Some(garbage) = garbage.filter(|bytes| *bytes > 0) else {
+    split_reclaimable(
+        lines,
+        garbage,
+        Kind::Nix,
+        NIX_GARBAGE,
+        "store paths no generation or GC root uses",
+    );
+}
+
+fn split_docker_build_cache(lines: &mut Vec<Line>, cache: Option<u64>) {
+    split_reclaimable(
+        lines,
+        cache,
+        Kind::AppData,
+        DOCKER_BUILD_CACHE,
+        "image build steps Docker keeps to build faster; images, containers and volumes stay",
+    );
+}
+
+fn split_reclaimable(
+    lines: &mut Vec<Line>,
+    bytes: Option<u64>,
+    part_of: Kind,
+    name: &str,
+    note: &str,
+) {
+    let Some(bytes) = bytes.filter(|bytes| *bytes > 0) else {
         return;
     };
-    let Some(index) = lines.iter().position(|l| l.name == Kind::Nix.label()) else {
+    let Some(index) = lines.iter().position(|l| l.name == part_of.label()) else {
         return;
     };
-    let garbage = garbage.min(lines[index].size);
-    lines[index].size -= garbage;
+    let bytes = bytes.min(lines[index].size);
+    lines[index].size -= bytes;
     lines.insert(
         index + 1,
         Line {
-            name: "Nix garbage".into(),
-            size: garbage,
+            name: name.into(),
+            size: bytes,
             owners: Vec::new(),
             recovery: Recovery::Safe,
-            notes: vec!["store paths no generation or GC root uses".into()],
+            notes: vec![note.into()],
         },
     );
 }
