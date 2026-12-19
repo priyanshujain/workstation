@@ -1,6 +1,6 @@
 import { VERDICTS } from './disk-page.js'
 import { badge, card, heading, make, quiet, row, setText } from './elements.js'
-import { cleanDisk, diskKind, onCleanProgress } from './host.js'
+import { onCleanProgress } from './host.js'
 import { ago } from './time-text.js'
 
 const SHORT_LIST = 20
@@ -16,7 +16,7 @@ function cleanButton(label, onClick) {
   return node
 }
 
-export function diskKindPage(name) {
+export function diskKindPage(name, { host }) {
   let section
   let summary
   let notice
@@ -135,7 +135,7 @@ export function diskKindPage(name) {
     progress('Getting ready…')
     draw()
     try {
-      result(await cleanDisk(name, paths))
+      result(await host.cleanDisk(name, paths))
     } catch (problem) {
       const node = make('p', 'message', String(problem))
       notice.replaceChildren(node)
@@ -148,7 +148,7 @@ export function diskKindPage(name) {
   }
 
   async function load() {
-    const found = await diskKind(name)
+    const found = await host.diskKind(name)
     const view = JSON.stringify(found)
     if (view === shown) return
     shown = view

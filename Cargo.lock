@@ -930,6 +930,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "device"
+version = "0.1.2"
+dependencies = [
+ "agents",
+ "anyhow",
+ "apps",
+ "backup",
+ "base64 0.22.1",
+ "dirs 6.0.0",
+ "disk",
+ "display",
+ "libc",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-foundation",
+ "serde",
+ "serde_json",
+ "tabs",
+ "tempfile",
+ "updates",
+ "worker",
+ "wsctl-core",
+]
+
+[[package]]
 name = "digest"
 version = "0.10.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5920,22 +5945,15 @@ dependencies = [
 name = "workstation-app"
 version = "0.1.2"
 dependencies = [
- "agents",
- "anyhow",
- "apps",
- "backup",
- "base64 0.22.1",
  "block2",
+ "device",
  "dirs 6.0.0",
- "disk",
- "display",
  "libc",
  "objc2",
  "objc2-app-kit",
  "objc2-foundation",
  "serde",
  "serde_json",
- "tabs",
  "tauri",
  "tauri-build",
  "updates",
@@ -6002,6 +6020,7 @@ dependencies = [
  "backup",
  "clap",
  "console",
+ "device",
  "dirs 6.0.0",
  "disk",
  "display",

@@ -30,14 +30,6 @@ pub fn load() -> Option<PendingUpdates> {
     })
 }
 
-pub fn is_advisory_link(url: &str) -> bool {
-    url.starts_with("https://")
-        && UpdatesReport::load().is_some_and(|report| match report.advisories {
-            Part::Checked { items, .. } => items.iter().any(|advisory| advisory.url == url),
-            Part::Failed { .. } => false,
-        })
-}
-
 fn skipped<T>(part: &Part<T>) -> Vec<String> {
     match part {
         Part::Checked { skipped, .. } => skipped.clone(),

@@ -1,10 +1,13 @@
 import { appImage } from './app-icons.js'
 import { badge, card, icon, make } from './elements.js'
-import { appInventory } from './host.js'
 
 export const SOURCES = [
   ['undeclared', 'Not Declared', 'Not in the configuration. Declare them or remove them.'],
+  ['missing', 'Not Installed', 'Declared, but not installed. Run wsctl apply.'],
+  ['unchecked', 'Installed', 'Run wsctl apply once to compare these with the configuration.'],
   ['home-manager', 'Home Manager', null],
+  ['pacman', 'pacman', null],
+  ['aur', 'AUR', null],
   ['home-activation', 'Home Manager Activation', 'Named by a Home Manager activation step.'],
   ['nix-darwin', 'nix-darwin', null],
   ['cask', 'Homebrew Casks', null],
@@ -16,15 +19,17 @@ export const SOURCES = [
 
 const FRESH_MS = 60000
 
-let latest = null
+const latest = new Map()
 
-export async function loadInventory() {
-  latest = { at: Date.now(), inventory: await appInventory() }
-  return latest.inventory
+export async function loadInventory(host) {
+  const inventory = await host.appInventory()
+  latest.set(host.device, { at: Date.now(), inventory })
+  return inventory
 }
 
-export async function inventoryNow() {
-  return !latest || Date.now() - latest.at > FRESH_MS ? loadInventory() : latest.inventory
+export async function inventoryNow(host) {
+  const known = latest.get(host.device)
+  return !known || Date.now() - known.at > FRESH_MS ? loadInventory(host) : known.inventory
 }
 
 function fileRow(file) {
@@ -39,9 +44,9 @@ function fileRow(file) {
   return node
 }
 
-export function mergeCard(merge, onward) {
+export function mergeCard(host, merge, onward) {
   const head = make(onward ? 'button' : 'div', onward ? 'row merge-head link' : 'row merge-head')
-  head.append(merge.app ? appImage(merge.app.path, 32) : badge('settings', 'gray', 'badge medium'))
+  head.append(merge.app ? appImage(host, merge.app.path, 32) : badge('settings', 'gray', 'badge medium'))
   const who = make('span', 'label', merge.app?.name ?? merge.name)
   const files = merge.files.length === 1 ? '1 file' : `${merge.files.length} files`
   who.append(make('small', null, merge.app && merge.app.name.toLowerCase() !== merge.name ? `${merge.name}, ${files}` : files))

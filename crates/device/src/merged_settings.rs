@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
-use apps::bundle::AppBundle;
 use serde::{Deserialize, Serialize};
 
 use wsctl_core::home_patterns;
@@ -18,8 +18,8 @@ pub struct MergedSettings {
 
 #[derive(Serialize)]
 pub struct AppLink {
-    name: String,
-    path: PathBuf,
+    pub name: String,
+    pub path: PathBuf,
 }
 
 #[derive(Serialize, Clone)]
@@ -33,22 +33,27 @@ pub struct Declared {
     files: Vec<String>,
 }
 
+const KEEP: Duration = Duration::from_secs(60);
+
 type Expanded = BTreeMap<String, Vec<MergedFile>>;
 
-static EXPANDED: Mutex<Option<(String, Expanded)>> = Mutex::new(None);
+static EXPANDED: Mutex<Option<(Instant, String, Expanded)>> = Mutex::new(None);
 
 pub fn forget() {
     expanded().take();
 }
 
-pub fn read(declared: BTreeMap<String, Declared>, installed: &[AppBundle]) -> Vec<MergedSettings> {
+pub fn read(
+    declared: BTreeMap<String, Declared>,
+    owner: impl Fn(&str) -> Option<AppLink>,
+) -> Vec<MergedSettings> {
     let identity = identity();
     let mut known = expanded();
-    let files = match known.take() {
-        Some((seen, files)) if seen == identity => files,
+    let (read_at, files) = match known.take() {
+        Some((at, seen, files)) if seen == identity && at.elapsed() < KEEP => (at, files),
         _ => {
             let home = dirs::home_dir().unwrap_or_default();
-            declared
+            let files = declared
                 .iter()
                 .map(|(name, merge)| {
                     let files = merge
@@ -58,22 +63,23 @@ pub fn read(declared: BTreeMap<String, Declared>, installed: &[AppBundle]) -> Ve
                         .collect();
                     (name.clone(), files)
                 })
-                .collect()
+                .collect();
+            (Instant::now(), files)
         }
     };
     let merges = declared
         .into_keys()
         .map(|name| MergedSettings {
-            app: owner(&name, installed),
+            app: owner(&name),
             files: files.get(&name).cloned().unwrap_or_default(),
             name,
         })
         .collect();
-    *known = Some((identity, files));
+    *known = Some((read_at, identity, files));
     merges
 }
 
-fn expanded() -> MutexGuard<'static, Option<(String, Expanded)>> {
+fn expanded() -> MutexGuard<'static, Option<(Instant, String, Expanded)>> {
     EXPANDED
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -86,20 +92,6 @@ fn identity() -> String {
         path.canonicalize().ok(),
         path.metadata().and_then(|meta| meta.modified()).ok()
     )
-}
-
-fn owner(name: &str, installed: &[AppBundle]) -> Option<AppLink> {
-    installed
-        .iter()
-        .filter(|app| {
-            let slug = apps::brew::slug(&app.name);
-            !slug.is_empty() && (name == slug || name.starts_with(&format!("{slug}-")))
-        })
-        .max_by_key(|app| app.name.len())
-        .map(|app| AppLink {
-            name: app.name.clone(),
-            path: app.path.clone(),
-        })
 }
 
 fn expand(home: &Path, pattern: &str) -> Vec<MergedFile> {

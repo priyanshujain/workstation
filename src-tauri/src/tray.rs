@@ -16,8 +16,10 @@ use objc2_foundation::{
 };
 use tauri::AppHandle;
 
-use crate::disk_usage::DiskUsage;
-use crate::{attention, task_rows, window};
+use device::disk_usage::DiskUsage;
+
+use crate::fleet::{self, Attention};
+use crate::window;
 
 const WIDTH: f64 = 290.0;
 const BAR_HEIGHT: f64 = 6.0;
@@ -138,11 +140,15 @@ fn refresh(app: &AppHandle) {
     let app = app.clone();
     std::thread::spawn(move || {
         let usage = DiskUsage::read();
-        let line = attention_line(&usage);
+        let mut items = fleet::attention_here();
+        let line = attention_line(&[items.clone(), fleet::last_attention_elsewhere()].concat());
         on_tray(&app, move |tray| {
             show_disk(&tray.controller, Some(&usage));
             tray.show_attention(line);
         });
+        items.extend(fleet::attention_elsewhere());
+        let line = attention_line(&items);
+        on_tray(&app, move |tray| tray.show_attention(line));
     });
 }
 
@@ -205,11 +211,8 @@ impl Controller {
     }
 }
 
-fn attention_line(usage: &DiskUsage) -> Option<String> {
-    let urgent: Vec<_> = attention::read(usage, task_rows::now())
-        .into_iter()
-        .filter(|item| item.urgent)
-        .collect();
+fn attention_line(items: &[Attention]) -> Option<String> {
+    let urgent: Vec<_> = items.iter().filter(|item| item.urgent).collect();
     match urgent.as_slice() {
         [] => None,
         [only] => Some(only.title.clone()),

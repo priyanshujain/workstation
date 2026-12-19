@@ -1,13 +1,8 @@
 import { card, heading, icon, link, make } from './elements.js'
-import { diskUsage } from './host.js'
 
 const COLOURED_KINDS = 5
 
 export const VERDICTS = { safe: 'Safe', refetch: 'Downloads again', keep: 'Keep', system: 'System', unknown: 'Unknown' }
-
-let section
-let go
-let shown = ''
 
 const slotOf = (index) => (index < COLOURED_KINDS ? String(index + 1) : 'rest')
 const totalBytes = (kinds) => kinds.reduce((sum, kind) => sum + kind.size.bytes, 0)
@@ -31,7 +26,7 @@ function bar(space, kinds) {
   return node
 }
 
-function kindRow(kind, index) {
+function kindRow(kind, index, go) {
   const node = make('button', 'row kind link')
   node.type = 'button'
   const swatch = make('i', 'swatch')
@@ -56,28 +51,32 @@ function overview(space, measurement, kinds) {
   return node
 }
 
-export const diskPage = {
-  id: 'disk',
-  title: 'Disk',
-  icon: 'disk',
-  colour: 'teal',
-  keywords: 'storage space free used clean caches',
-  every: 10000,
-  mount(target, navigate) {
-    section = target
-    go = navigate
-  },
-  async refresh() {
-    const { space, measurement } = await diskUsage()
-    const kinds = measurement?.kinds ?? []
-    const view = JSON.stringify([space, measurement])
-    if (view === shown) return
-    shown = view
-    section.replaceChildren(
-      overview(space, measurement, kinds),
-      ...(kinds.length ? [heading('By Kind'), card(...kinds.map(kindRow))] : []),
-      heading('Measurement'),
-      card(link('Measured by', 'Disk job', () => go('job-disk'))),
-    )
-  },
+export function diskPage({ host, go }) {
+  let section
+  let shown = ''
+
+  return {
+    id: 'disk',
+    title: 'Disk',
+    icon: 'disk',
+    colour: 'teal',
+    keywords: 'storage space free used clean caches',
+    every: 10000,
+    mount(target) {
+      section = target
+    },
+    async refresh() {
+      const { space, measurement } = await host.diskUsage()
+      const kinds = measurement?.kinds ?? []
+      const view = JSON.stringify([space, measurement])
+      if (view === shown) return
+      shown = view
+      section.replaceChildren(
+        overview(space, measurement, kinds),
+        ...(kinds.length ? [heading('By Kind'), card(...kinds.map((kind, index) => kindRow(kind, index, go)))] : []),
+        heading('Measurement'),
+        card(link('Measured by', 'Disk job', () => go('job-disk'))),
+      )
+    },
+  }
 }

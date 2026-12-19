@@ -40,6 +40,11 @@
 
     <nav id="pages" aria-label="Settings pages">
       <div class="titlebar" data-tauri-drag-region></div>
+      <label id="device-picker" class="device" hidden>
+        <svg aria-hidden="true"><use href="#icon-system" /></svg>
+        <select id="device" aria-label="Device"></select>
+        <svg class="chevron" aria-hidden="true"><use href="#icon-chevron" /></svg>
+      </label>
       <label class="search">
         <svg aria-hidden="true"><use href="#icon-search" /></svg>
         <input id="search" type="search" placeholder="Search" aria-label="Search settings" spellcheck="false" autocomplete="off">
@@ -57,6 +62,7 @@
         </div>
         <h1 id="title" data-tauri-drag-region></h1>
       </header>
+      <p id="offline" class="offline" role="status" hidden></p>
       <div id="body" class="body"></div>
     </main>
   </body>

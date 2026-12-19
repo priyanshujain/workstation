@@ -2,6 +2,7 @@ use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
 
 use objc2_app_kit::NSWorkspace;
+use serde::{Deserialize, Serialize};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::window::{Effect, EffectState, EffectsBuilder};
 use tauri::{
@@ -35,23 +36,36 @@ pub fn open_home(app: &AppHandle) {
     open(app);
 }
 
-pub fn opening_page(app: &AppHandle) -> String {
-    requested_page(app)
-        .take()
-        .or_else(|| std::fs::read_to_string(remembered()).ok())
-        .filter(|page| is_page(page))
-        .unwrap_or_else(|| HOME.into())
+#[derive(Serialize, Deserialize, Default)]
+pub struct Place {
+    device: String,
+    page: String,
 }
 
-pub fn remember_page(page: &str) -> Result<(), String> {
-    if !is_page(page) {
-        return Err(format!("{page} is not a page"));
+pub fn opening_page(app: &AppHandle) -> Place {
+    let mut place: Place = std::fs::read(remembered())
+        .ok()
+        .and_then(|raw| serde_json::from_slice(&raw).ok())
+        .unwrap_or_default();
+    if let Some(page) = requested_page(app).take() {
+        place.page = page;
+    }
+    if !is_page(&place.page) {
+        place.page = HOME.into();
+    }
+    place
+}
+
+pub fn remember_page(place: &Place) -> Result<(), String> {
+    if !is_page(&place.page) {
+        return Err(format!("{} is not a page", place.page));
     }
     let path = remembered();
     if let Some(folder) = path.parent() {
         std::fs::create_dir_all(folder).map_err(|error| error.to_string())?;
     }
-    std::fs::write(path, page).map_err(|error| error.to_string())
+    let place = serde_json::to_vec(place).map_err(|error| error.to_string())?;
+    std::fs::write(path, place).map_err(|error| error.to_string())
 }
 
 pub fn is_page(page: &str) -> bool {

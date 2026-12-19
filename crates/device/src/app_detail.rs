@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::app_icon;
-use crate::app_inventory;
+use crate::declaration;
 use crate::disk_usage::Amount;
 
 #[derive(Serialize, Clone)]
@@ -82,7 +82,7 @@ fn friendly_name(bundle_id: &str) -> String {
 
 pub fn read(key: &str) -> Result<AppDetail, String> {
     autoreleasepool(|_| {
-        let rules: DefaultAppRules = app_inventory::config("default-apps.json", &mut Vec::new());
+        let rules: DefaultAppRules = declaration::config("default-apps.json", &mut Vec::new());
         let (app, info) = if key.starts_with('/') {
             let path = app_icon::installed_bundle(key)?;
             let info = apps::plist::read(&path.join("Contents/Info.plist"));

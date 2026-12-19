@@ -1,7 +1,6 @@
 import { appImage } from './app-icons.js'
 import { SOURCES, inventoryNow, mergeCard } from './app-declarations.js'
 import { card, heading, icon, make, row } from './elements.js'
-import { appDetail } from './host.js'
 import { ago } from './time-text.js'
 
 const PAGE = 'app-'
@@ -16,15 +15,18 @@ export function appTitle(id) {
   return key.slice(key.lastIndexOf('.') + 1)
 }
 
-export function appLink(app, note, value, go) {
-  const node = make('button', 'row app link')
-  node.type = 'button'
+export function appLink(host, app, note, value, go) {
+  const opens = Boolean(app.path ?? app.bundleId)
+  const node = make(opens ? 'button' : 'div', opens ? 'row app link' : 'row app')
   const label = make('span', 'label', app.name)
   if (note) label.append(make('small', null, note))
-  node.append(appImage(app.path, 28), label)
+  node.append(appImage(host, app.path, 28), label)
   if (value) node.append(make('span', 'value', value))
-  node.append(icon('chevron', 'chevron'))
-  node.addEventListener('click', () => go(appPageId(app)))
+  if (opens) {
+    node.type = 'button'
+    node.append(icon('chevron', 'chevron'))
+    node.addEventListener('click', () => go(appPageId(app)))
+  }
   return node
 }
 
@@ -39,11 +41,11 @@ function declaration(app, inventory) {
   return ['Not declared', app.path?.startsWith('/System/') ? 'Part of macOS.' : null]
 }
 
-function hero(found) {
+function hero(host, found) {
   const node = make('div', 'card hero app-hero')
   const who = make('span', 'who')
   who.append(make('strong', null, found.app.name), make('small', null, found.app.path ? (found.version ? `Version ${found.version}` : 'No version') : 'Not installed. macOS does not know an app with this bundle ID.'))
-  node.append(appImage(found.app.path, 64), who)
+  node.append(appImage(host, found.app.path, 64), who)
   return node
 }
 
@@ -105,22 +107,22 @@ function contentTypes(found) {
   return [header, card(...found.contentTypes.map(typeRow))]
 }
 
-function replacements(found, go) {
+function replacements(host, found, go) {
   const parts = []
-  if (found.replaces.length) parts.push(heading('Replaces'), card(...found.replaces.map((app) => appLink(app, `Files that open in ${app.name} open in ${found.app.name} instead`, null, go))))
-  if (found.replacedBy) parts.push(heading('Replaced By'), card(appLink(found.replacedBy, `Files that open in ${found.app.name} open in ${found.replacedBy.name} instead`, null, go)))
+  if (found.replaces.length) parts.push(heading('Replaces'), card(...found.replaces.map((app) => appLink(host, app, `Files that open in ${app.name} open in ${found.app.name} instead`, null, go))))
+  if (found.replacedBy) parts.push(heading('Replaced By'), card(appLink(host, found.replacedBy, `Files that open in ${found.app.name} open in ${found.replacedBy.name} instead`, null, go)))
   return parts
 }
 
-function merges(found, inventory) {
+function merges(host, found, inventory) {
   const own = inventory.merges.filter((merge) => merge.app && merge.app.path === found.app.path)
   if (!own.length) return []
   const stack = make('div', 'card-stack')
-  stack.append(...own.map((merge) => mergeCard(merge)))
+  stack.append(...own.map((merge) => mergeCard(host, merge)))
   return [heading('Merged Settings'), stack]
 }
 
-export function appDetailPage(id, go) {
+export function appDetailPage(id, { host, go }) {
   const key = id.slice(PAGE.length)
   let section
   let shown = ''
@@ -132,17 +134,17 @@ export function appDetailPage(id, go) {
       section = target
     },
     async refresh() {
-      const [found, inventory] = await Promise.all([appDetail(key), inventoryNow()])
+      const [found, inventory] = await Promise.all([host.appDetail(key), inventoryNow(host)])
       const view = JSON.stringify([found, inventory.apps.find((app) => app.path === found.app.path), inventory.merges])
       if (view === shown) return
       shown = view
       section.replaceChildren(
-        hero(found),
+        hero(host, found),
         ...details(found, inventory),
         ...extensions(found),
         ...contentTypes(found),
-        ...replacements(found, go),
-        ...merges(found, inventory),
+        ...replacements(host, found, go),
+        ...merges(host, found, inventory),
       )
     },
   }

@@ -1,4 +1,3 @@
-use std::ffi::CString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, UNIX_EPOCH};
@@ -7,23 +6,44 @@ use serde::Serialize;
 
 use crate::remembered::Remembered;
 
-const SYSTEM_PROFILE: &str = "/nix/var/nix/profiles/system";
+#[cfg(target_os = "linux")]
+#[path = "machine_linux.rs"]
+mod machine;
+#[cfg(target_os = "macos")]
+#[path = "machine_macos.rs"]
+mod machine;
+
+const SYSTEM_PROFILES: [&str; 2] = [
+    "/nix/var/nix/profiles/system",
+    "/nix/var/nix/profiles/system-manager-profiles/system-manager",
+];
+
+pub use machine::hostname;
 
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct SystemInfo {
-    macos: Option<String>,
+    #[serde(flatten)]
+    machine: Machine,
+    app_version: Option<String>,
+    wsctl_version: Option<String>,
+    full_disk_access: Option<bool>,
+    configuration: Configuration,
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct Machine {
+    system: String,
+    version: Option<String>,
     build: Option<String>,
+    kernel: Option<String>,
     model: Option<String>,
     model_identifier: Option<String>,
     chip: Option<String>,
     memory: Option<u64>,
     booted: Option<u64>,
     hostname: Option<String>,
-    app_version: String,
-    wsctl_version: Option<String>,
-    full_disk_access: bool,
-    configuration: Configuration,
 }
 
 #[derive(Serialize, Clone)]
@@ -41,7 +61,7 @@ pub struct Configuration {
 static LATEST: Remembered<SystemInfo> = Remembered::for_a_while(Duration::from_secs(60));
 
 impl SystemInfo {
-    pub fn read(app_version: String) -> Self {
+    pub fn read(app_version: Option<&str>) -> Self {
         LATEST.get_or(|| Self::measure(app_version))
     }
 
@@ -49,22 +69,22 @@ impl SystemInfo {
         LATEST.forget();
     }
 
-    fn measure(app_version: String) -> Self {
+    fn measure(app_version: Option<&str>) -> Self {
         Self {
-            macos: text("kern.osproductversion"),
-            build: text("kern.osversion"),
-            model: marketing_name(),
-            model_identifier: text("hw.model"),
-            chip: text("machdep.cpu.brand_string"),
-            memory: number("hw.memsize"),
-            booted: booted(),
-            hostname: text("kern.hostname").map(|name| name.trim_end_matches(".local").to_string()),
-            app_version,
-            wsctl_version: wsctl_version(),
-            full_disk_access: disk::platform::has_full_disk_access(),
+            machine: machine::read(),
+            app_version: app_version.map(str::to_string),
+            wsctl_version: match app_version {
+                Some(_) => wsctl_version(),
+                None => Some(env!("CARGO_PKG_VERSION").into()),
+            },
+            full_disk_access: full_disk_access(app_version),
             configuration: Configuration::read(),
         }
     }
+}
+
+pub fn full_disk_access(app_version: Option<&str>) -> Option<bool> {
+    (cfg!(target_os = "macos") && app_version.is_some()).then(disk::platform::has_full_disk_access)
 }
 
 impl Configuration {
@@ -90,72 +110,6 @@ impl Configuration {
     }
 }
 
-fn sysctl(name: &str) -> Option<Vec<u8>> {
-    let name = CString::new(name).ok()?;
-    let mut size = 0;
-    // SAFETY: a null buffer asks sysctl only for the size of the value.
-    let found = unsafe {
-        libc::sysctlbyname(
-            name.as_ptr(),
-            std::ptr::null_mut(),
-            &mut size,
-            std::ptr::null_mut(),
-            0,
-        )
-    };
-    if found != 0 || size == 0 {
-        return None;
-    }
-    let mut value = vec![0u8; size];
-    // SAFETY: the buffer holds the size sysctl reported.
-    let read = unsafe {
-        libc::sysctlbyname(
-            name.as_ptr(),
-            value.as_mut_ptr().cast(),
-            &mut size,
-            std::ptr::null_mut(),
-            0,
-        )
-    };
-    value.truncate(size);
-    (read == 0).then_some(value)
-}
-
-fn text(name: &str) -> Option<String> {
-    let value = sysctl(name)?;
-    let text = String::from_utf8_lossy(&value);
-    let text = text.trim_end_matches('\0').trim();
-    (!text.is_empty()).then(|| text.to_string())
-}
-
-fn number(name: &str) -> Option<u64> {
-    Some(u64::from_ne_bytes(sysctl(name)?.get(..8)?.try_into().ok()?))
-}
-
-fn booted() -> Option<u64> {
-    let value = sysctl("kern.boottime")?;
-    i64::from_ne_bytes(value.get(..8)?.try_into().ok()?)
-        .try_into()
-        .ok()
-}
-
-fn marketing_name() -> Option<String> {
-    let listing = output(Command::new("/usr/sbin/ioreg").args([
-        "-p",
-        "IODeviceTree",
-        "-r",
-        "-n",
-        "product",
-        "-d",
-        "1",
-    ]))?;
-    let line = listing
-        .lines()
-        .find(|line| line.contains("\"product-name\""))?;
-    let name = line.split_once("<\"")?.1.split_once("\">")?.0;
-    Some(name.trim_end_matches('\0').to_string())
-}
-
 fn wsctl_version() -> Option<String> {
     let wsctl = std::env::current_exe().ok()?.with_file_name("wsctl");
     let version = output(Command::new(wsctl).arg("--version"))?;
@@ -171,7 +125,8 @@ fn wsctl_version() -> Option<String> {
 fn applied() -> Option<u64> {
     let user = std::env::var("USER").unwrap_or_default();
     [
-        PathBuf::from(SYSTEM_PROFILE),
+        PathBuf::from(SYSTEM_PROFILES[0]),
+        PathBuf::from(SYSTEM_PROFILES[1]),
         wsctl_core::paths::state_home().join("nix/profiles/home-manager"),
         PathBuf::from(format!(
             "/nix/var/nix/profiles/per-user/{user}/home-manager"
@@ -197,6 +152,13 @@ fn git() -> Option<PathBuf> {
         .or_else(developer_git)
 }
 
+#[cfg(target_os = "linux")]
+fn developer_git() -> Option<PathBuf> {
+    let git = PathBuf::from("/usr/bin/git");
+    git.exists().then_some(git)
+}
+
+#[cfg(target_os = "macos")]
 fn developer_git() -> Option<PathBuf> {
     let developer = output(Command::new("/usr/bin/xcode-select").arg("-p"))?;
     Path::new(developer.trim())

@@ -25,7 +25,7 @@ pub struct Item {
     rank: u8,
 }
 
-pub fn read(disk: &DiskUsage, now: u64) -> Vec<Item> {
+pub fn read(disk: &DiskUsage, now: u64, full_disk_access: Option<bool>) -> Vec<Item> {
     let mut items = match task_rows::read(&Places::default()) {
         Ok(rows) => rows.iter().filter_map(|row| of_job(row, now)).collect(),
         Err(error) => vec![Item {
@@ -41,7 +41,7 @@ pub fn read(disk: &DiskUsage, now: u64) -> Vec<Item> {
     };
     items.extend(of_updates(pending_updates::load()));
     items.extend(of_disk(disk));
-    items.extend(of_permissions());
+    items.extend(of_permissions(full_disk_access));
     items.sort_by_key(|item| item.rank);
     items
 }
@@ -223,8 +223,8 @@ fn of_disk(disk: &DiskUsage) -> Vec<Item> {
     items
 }
 
-fn of_permissions() -> Option<Item> {
-    (!disk::platform::has_full_disk_access()).then(|| Item {
+fn of_permissions(full_disk_access: Option<bool>) -> Option<Item> {
+    (full_disk_access == Some(false)).then(|| Item {
         urgent: false,
         title: "Full Disk Access is off".into(),
         detail: "Disk measurement and backups skip protected folders.".into(),

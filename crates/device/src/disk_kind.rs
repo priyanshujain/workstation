@@ -228,7 +228,7 @@ fn by_recovery(recovery: Recovery) -> &'static str {
         Recovery::Safe => "Rebuilds on its own when an app or tool needs it again.",
         Recovery::Refetch => "Downloads again when needed, which takes time and network.",
         Recovery::Keep => "Does not come back. It holds your data or work.",
-        Recovery::System => "Belongs to macOS. Workstation never removes it.",
+        Recovery::System => "Belongs to the system. Workstation never removes it.",
         Recovery::Unknown => "Unknown. Check what it is before you remove anything.",
     }
 }

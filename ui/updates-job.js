@@ -1,5 +1,4 @@
 import { card, heading, make, pill, quiet, row } from './elements.js'
-import { openAdvisory, updatesReport } from './host.js'
 import { ago, when } from './time-text.js'
 
 const SERIOUS = 7
@@ -32,13 +31,13 @@ function vulnerability(entry) {
 
 const SERIOUS_WORDS = ['critical', 'high']
 
-function advisory(entry) {
+function advisory(host, entry) {
   const fixed = entry.fixed ? `Fixed in ${entry.fixed}` : 'No fix yet'
   const node = row(`${entry.name} ${entry.installed}`, null, [fixed, someIds(entry.ids)].join('. '))
   const severity = (entry.severity ?? '').trim().toLowerCase()
   const score = make('span', 'tag', severity ? `${severity[0].toUpperCase()}${severity.slice(1)}` : 'Unrated')
   if (SERIOUS_WORDS.includes(severity)) score.classList.add('danger')
-  node.append(score, pill('Advisory', () => openAdvisory(entry.url).catch(() => {})))
+  node.append(score, pill('Advisory', () => host.openAdvisory(entry.url).catch(() => {})))
   return node
 }
 
@@ -50,7 +49,7 @@ const outdated = (entry) => row(entry.name, entry.latest, `Installed ${entry.ins
 
 const bySeverity = (found) => keeping(found, (items) => [...items].sort((a, b) => (b.severity ?? -1) - (a.severity ?? -1)))
 
-export const updatesExtras = () => {
+export const updatesExtras = ({ host }) => {
   let holder
   let shown = ''
   return {
@@ -58,7 +57,7 @@ export const updatesExtras = () => {
       holder = target
     },
     async refresh() {
-      const report = await updatesReport()
+      const report = await host.updatesReport()
       const view = JSON.stringify(report)
       if (view === shown) return
       shown = view
@@ -68,7 +67,7 @@ export const updatesExtras = () => {
       }
       const behind = keeping(report.inputs, (items) => items.filter((entry) => !entry.current))
       holder.replaceChildren(
-        ...part('Security Advisories', report.advisories, advisory, 'No advisories for installed tools.'),
+        ...part('Security Advisories', report.advisories, (entry) => advisory(host, entry), 'No advisories for installed tools.'),
         ...part('Flake Inputs', behind, input, 'Every input is up to date.'),
         ...part('Packages', report.packages, outdated, 'Every package is up to date.'),
         ...part('Nix Packages Matching CVEs', bySeverity(report.vulnerabilities), vulnerability, 'No Nix package matches a known CVE.'),

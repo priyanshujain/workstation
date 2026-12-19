@@ -1,44 +1,45 @@
 import { icon, make } from './elements.js'
-import { appIcon } from './host.js'
 
 const MOST_AT_ONCE = 4
 const known = new Map()
-const waiting = []
-let loading = 0
+const queues = new Map()
 
-function pump() {
-  while (loading < MOST_AT_ONCE && waiting.length) {
-    const { key, path, size, settle } = waiting.shift()
-    loading += 1
-    appIcon(path, size)
+function pump(host) {
+  const queue = queues.get(host.device)
+  while (queue.loading < MOST_AT_ONCE && queue.waiting.length) {
+    const { key, path, size, settle } = queue.waiting.shift()
+    queue.loading += 1
+    host
+      .appIcon(path, size)
       .then(settle, () => {
         known.delete(key)
         settle(null)
       })
       .finally(() => {
-        loading -= 1
-        pump()
+        queue.loading -= 1
+        pump(host)
       })
   }
 }
 
-function dataUrl(path, size) {
-  const key = `${size} ${path}`
+function dataUrl(host, path, size) {
+  const key = `${host.device} ${size} ${path}`
   if (!known.has(key)) {
-    known.set(key, new Promise((settle) => waiting.push({ key, path, size, settle })))
-    pump()
+    if (!queues.has(host.device)) queues.set(host.device, { waiting: [], loading: 0 })
+    known.set(key, new Promise((settle) => queues.get(host.device).waiting.push({ key, path, size, settle })))
+    pump(host)
   }
   return known.get(key)
 }
 
-export function appImage(path, points, className = 'app-icon') {
+export function appImage(host, path, points, className = 'app-icon') {
   const holder = make('span', className)
   holder.style.setProperty('--icon', `${points}px`)
   if (!path) {
     holder.append(icon('apps'))
     return holder
   }
-  dataUrl(path, points > 32 ? 128 : points > 16 ? 64 : 32).then((url) => {
+  dataUrl(host, path, points > 32 ? 128 : points > 16 ? 64 : 32).then((url) => {
     if (!url) return
     const image = make('img')
     image.alt = ''

@@ -103,6 +103,7 @@ impl OpenTabs {
     }
 }
 
+#[cfg(target_os = "macos")]
 fn bundle_of(app: &str) -> Option<PathBuf> {
     let prefix = format!("{app} ");
     apps::bundle::search_dirs()
@@ -116,6 +117,11 @@ fn bundle_of(app: &str) -> Option<PathBuf> {
             }) && path.extension().is_some_and(|extension| extension == "app")
         })
         .min_by_key(|path| path.as_os_str().len())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn bundle_of(_app: &str) -> Option<PathBuf> {
+    None
 }
 
 fn recently_closed() -> anyhow::Result<Vec<Closed>> {

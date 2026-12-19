@@ -1,8 +1,6 @@
 import { backupExtras } from './backup-job.js'
 import { displaysExtras } from './displays-job.js'
 import { badge, card, code, heading, link, make, quiet, row, setLabel, setText } from './elements.js'
-import { runHistory } from './host.js'
-import { jobNamed, openLog, presentation, run } from './jobs.js'
 import { runHistoryView } from './run-history.js'
 import { tabsExtras } from './tabs-job.js'
 import { updatesExtras } from './updates-job.js'
@@ -25,7 +23,7 @@ export const JOB_LOOKS = {
 
 const EXTRAS = {
   backup: backupExtras,
-  disk: (go) => ({
+  disk: ({ go }) => ({
     mount(target) {
       target.append(heading('Measurement'), card(link('Disk usage', 'Open Disk', () => go('disk'))))
     },
@@ -37,7 +35,7 @@ const EXTRAS = {
 
 const looksOf = (name) => JOB_LOOKS[name] ?? ['job', 'gray']
 
-function heroParts(name) {
+function heroParts(name, jobs) {
   const node = make('div', 'card hero')
   const who = make('span', 'who')
   const title = make('strong')
@@ -47,10 +45,10 @@ function heroParts(name) {
   const actions = make('span', 'actions')
   const log = make('button', 'pill', 'Show Log')
   log.type = 'button'
-  log.addEventListener('click', () => openLog(name))
+  log.addEventListener('click', () => jobs.openLog(name))
   const runButton = make('button', 'pill')
   runButton.type = 'button'
-  runButton.addEventListener('click', () => run(name))
+  runButton.addEventListener('click', () => jobs.run(name))
   actions.append(log, runButton)
   const [glyph, colour] = looksOf(name)
   node.append(badge(glyph, colour, 'badge large'), who, actions)
@@ -58,7 +56,8 @@ function heroParts(name) {
   return { node, title, description, status, log, runButton, message }
 }
 
-export function jobPage(name, go) {
+export function jobPage(name, context) {
+  const { host, jobs } = context
   let hero
   let history
   let extras
@@ -71,8 +70,8 @@ export function jobPage(name, go) {
 
   async function loadHistory() {
     try {
-      runs = await runHistory(name)
-      history.show(runs, jobNamed(name))
+      runs = await host.runHistory(name)
+      history.show(runs, jobs.named(name))
     } catch (problem) {
       runs = []
       history.problem(String(problem))
@@ -80,7 +79,7 @@ export function jobPage(name, go) {
   }
 
   function drawHeader(job) {
-    const view = presentation(job)
+    const view = jobs.presentation(job)
     setText(hero.title, job.title)
     setText(hero.status, view.status)
     setText(hero.description, job.description ?? '')
@@ -104,11 +103,11 @@ export function jobPage(name, go) {
     id: `job-${name}`,
     every: 5000,
     mount(section) {
-      hero = heroParts(name)
+      hero = heroParts(name, jobs)
       hero.scheduleCard = card()
       history = runHistoryView()
       section.append(hero.node, hero.message, heading('Schedule'), hero.scheduleCard, heading('History'), ...history.nodes)
-      const extra = EXTRAS[name]?.(go)
+      const extra = EXTRAS[name]?.(context)
       if (extra) {
         holder = make('div', 'extras')
         section.append(holder)
@@ -117,7 +116,7 @@ export function jobPage(name, go) {
       }
     },
     async refresh() {
-      const job = jobNamed(name)
+      const job = jobs.named(name)
       if (!job) return
       drawHeader(job)
       const now = `${job.phase} ${job.since}`
@@ -136,7 +135,7 @@ export function jobPage(name, go) {
       }
     },
     onJobsChange() {
-      const job = jobNamed(name)
+      const job = jobs.named(name)
       if (job) drawHeader(job)
     },
   }

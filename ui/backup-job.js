@@ -1,5 +1,4 @@
 import { card, heading, make, quiet, row } from './elements.js'
-import { backupSets } from './host.js'
 import { OUTCOME_WORDS, outcomeOf } from './jobs.js'
 import { ago, span, when } from './time-text.js'
 
@@ -19,7 +18,7 @@ function lastRun(runs) {
   return row('Last run', `${result} ${ago(last.finished)}`, `${when(last.started)}, took ${span(Math.max(0, last.finished - last.started))}`)
 }
 
-export const backupExtras = () => {
+export const backupExtras = ({ host }) => {
   let holder
   let shown = ''
   return {
@@ -27,7 +26,7 @@ export const backupExtras = () => {
       holder = target
     },
     async refresh(_job, runs) {
-      const backup = await backupSets()
+      const backup = await host.backupSets()
       const view = JSON.stringify([backup, runs[0]])
       if (view === shown) return
       shown = view

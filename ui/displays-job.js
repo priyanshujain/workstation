@@ -1,5 +1,4 @@
 import { card, heading, make, quiet, row } from './elements.js'
-import { displays } from './host.js'
 
 const GAP_PX = 3
 
@@ -48,7 +47,7 @@ function screenRow(screen) {
   return node
 }
 
-export const displaysExtras = () => {
+export const displaysExtras = ({ host }) => {
   let holder
   let shown = ''
   return {
@@ -56,7 +55,7 @@ export const displaysExtras = () => {
       holder = target
     },
     async refresh() {
-      const found = await displays()
+      const found = await host.displays()
       const view = JSON.stringify(found)
       if (view === shown) return
       shown = view

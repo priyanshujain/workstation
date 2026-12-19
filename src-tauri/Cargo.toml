@@ -14,23 +14,16 @@ path = "src/main.rs"
 tauri-build = { version = "2", features = [] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-agents.workspace = true
-anyhow.workspace = true
-apps.workspace = true
-backup.workspace = true
-disk.workspace = true
-display.workspace = true
-tabs.workspace = true
+device.workspace = true
 updates.workspace = true
 worker.workspace = true
 wsctl-core.workspace = true
 dirs.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-base64 = "0.22"
 block2 = "0.6"
 tauri = { version = "2", features = ["macos-private-api"] }
 libc = "0.2"
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "libc", "block2", "objc2-core-foundation", "NSAccessibility", "NSAlert", "NSApplication", "NSBezierPath", "NSBitmapImageRep", "NSButton", "NSColor", "NSControl", "NSFont", "NSGraphics", "NSGraphicsContext", "NSImage", "NSImageRep", "NSLayoutAnchor", "NSLayoutConstraint", "NSMenu", "NSMenuItem", "NSResponder", "NSRunningApplication", "NSStackView", "NSStatusBar", "NSStatusBarButton", "NSStatusItem", "NSTextField", "NSUserInterfaceLayout", "NSView", "NSWindow", "NSWorkspace"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "libc", "block2", "objc2-core-foundation", "NSAccessibility", "NSAlert", "NSApplication", "NSBezierPath", "NSButton", "NSColor", "NSControl", "NSFont", "NSGraphics", "NSGraphicsContext", "NSImage", "NSLayoutAnchor", "NSLayoutConstraint", "NSMenu", "NSMenuItem", "NSResponder", "NSRunningApplication", "NSStackView", "NSStatusBar", "NSStatusBarButton", "NSStatusItem", "NSTextField", "NSUserInterfaceLayout", "NSView", "NSWindow", "NSWorkspace"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSData", "NSDictionary", "NSGeometry", "NSString"] }

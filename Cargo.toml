@@ -11,6 +11,7 @@ members = [
     "crates/worker",
     "crates/updates",
     "crates/backup",
+    "crates/device",
     "crates/tabs",
     "crates/share-protocol",
     "crates/share-engine",
@@ -53,6 +54,7 @@ agents = { path = "crates/agents" }
 worker = { path = "crates/worker" }
 updates = { path = "crates/updates" }
 backup = { path = "crates/backup" }
+device = { path = "crates/device" }
 tabs = { path = "crates/tabs" }
 share-protocol = { path = "crates/share-protocol" }
 share-engine = { path = "crates/share-engine" }
@@ -81,6 +83,7 @@ agents.workspace = true
 worker.workspace = true
 updates.workspace = true
 backup.workspace = true
+device.workspace = true
 tabs.workspace = true
 disk.workspace = true
 display.workspace = true

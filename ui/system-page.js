@@ -1,23 +1,23 @@
 import { badge, card, code, heading, make, pill, row } from './elements.js'
-import { openFullDiskAccess, systemInfo } from './host.js'
+import { openFullDiskAccess } from './host.js'
 import { ago, nowSeconds, span, when } from './time-text.js'
 
 const GIB = 1024 ** 3
 
-let section
-let shown = ''
-
 const unknown = (value) => value || 'Unknown'
+
+export const systemName = (info) => [info.system, info.version].filter(Boolean).join(' ')
 
 function hero(info) {
   const node = make('div', 'card hero')
   const who = make('span', 'who')
-  who.append(make('strong', null, unknown(info.model ?? info.modelIdentifier)), make('small', null, info.macos ? `macOS ${info.macos}` : 'macOS'))
+  who.append(make('strong', null, unknown(info.model ?? info.modelIdentifier)), make('small', null, systemName(info)))
   node.append(badge('system', 'gray', 'badge large'), who)
   return node
 }
 
 function access(info) {
+  if (info.fullDiskAccess === null) return null
   if (info.fullDiskAccess) return row('Full Disk Access', 'On')
   const node = row('Full Disk Access', null, 'Off. Disk measurement and backups skip protected folders.')
   node.append(pill('Open Privacy & Security…', () => openFullDiskAccess().catch(() => {})))
@@ -38,44 +38,51 @@ function configuration(found) {
   )
 }
 
-function render(info) {
+const softwareVersion = (info) => (info.build ? `${unknown(info.version)} (${info.build})` : unknown(info.version ?? (info.kernel && `Kernel ${info.kernel}`)))
+
+function render(section, info) {
   section.replaceChildren(
     hero(info),
     heading('Hardware'),
     card(
       row('Chip', unknown(info.chip)),
       row('Memory', info.memory ? `${Math.round(info.memory / GIB)} GB` : 'Unknown'),
-      row('Model identifier', unknown(info.modelIdentifier)),
+      info.modelIdentifier && row('Model identifier', info.modelIdentifier),
     ),
     heading('Software'),
     card(
-      row('macOS', info.macos ? `${info.macos} (${info.build})` : 'Unknown'),
+      row(info.system, softwareVersion(info)),
       row('Name', unknown(info.hostname)),
       row('Uptime', info.booted ? span(nowSeconds() - info.booted) : 'Unknown'),
     ),
     heading('Workstation'),
-    card(row('App', unknown(info.appVersion)), row('wsctl', info.wsctlVersion ?? 'Not found next to the app'), access(info)),
+    card(info.appVersion && row('App', info.appVersion), row('wsctl', info.wsctlVersion ?? 'Not found next to the app'), access(info)),
     heading('Configuration'),
     configuration(info.configuration),
   )
 }
 
-export const systemPage = {
-  id: 'system',
-  title: 'System',
-  icon: 'system',
-  colour: 'gray',
-  keywords: 'macos version model chip memory uptime hostname flake commit apply wsctl full disk access permission',
-  every: 30000,
-  mount(target) {
-    section = target
-  },
-  async refresh() {
-    const info = await systemInfo()
-    const view = JSON.stringify({ ...info, booted: Math.floor((nowSeconds() - info.booted) / 60) })
-    if (view !== shown) {
-      shown = view
-      render(info)
-    }
-  },
+export function systemPage({ host }) {
+  let section
+  let shown = ''
+
+  return {
+    id: 'system',
+    title: 'System',
+    icon: 'system',
+    colour: 'gray',
+    keywords: 'macos linux version kernel model chip memory uptime hostname flake commit apply wsctl full disk access permission',
+    every: 30000,
+    mount(target) {
+      section = target
+    },
+    async refresh() {
+      const info = await host.systemInfo()
+      const view = JSON.stringify({ ...info, booted: Math.floor((nowSeconds() - info.booted) / 60) })
+      if (view !== shown) {
+        shown = view
+        render(section, info)
+      }
+    },
+  }
 }

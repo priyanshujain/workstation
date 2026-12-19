@@ -1,0 +1,32 @@
+[package]
+name = "device"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "What one machine reports and does for Workstation, here or over SSH"
+
+[dependencies]
+agents.workspace = true
+anyhow.workspace = true
+backup.workspace = true
+dirs.workspace = true
+disk.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tabs.workspace = true
+updates.workspace = true
+worker.workspace = true
+wsctl-core.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+apps.workspace = true
+base64 = "0.22"
+display.workspace = true
+libc = "0.2"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "NSBitmapImageRep", "NSGraphics", "NSGraphicsContext", "NSImage", "NSImageRep", "NSWorkspace"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSData", "NSDictionary", "NSGeometry", "NSString"] }
+
+[dev-dependencies]
+tempfile = "3"

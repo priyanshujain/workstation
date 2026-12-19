@@ -5,7 +5,7 @@ use disk::overview::{self, DiskOverview};
 use disk::report::{self, Report};
 use disk::summary::{self, Line};
 use disk::util::format_size;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::remembered::Remembered;
 
@@ -42,7 +42,7 @@ pub struct KindShare {
     verdict: &'static str,
 }
 
-#[derive(Serialize, Clone)]
+#[derive(Serialize, Deserialize, Clone)]
 pub struct Amount {
     pub bytes: u64,
     pub text: String,

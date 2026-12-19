@@ -7,7 +7,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::app_detail::{AppRef, DefaultAppRules};
-use crate::merged_settings::{self, Declared, MergedSettings};
+use crate::declaration::config;
+use crate::merged_settings::{self, AppLink, Declared, MergedSettings};
 
 const ACTIVATION: &str = "/run/current-system/activate";
 const APP_STORE_CHECK: &str = "app-store-";
@@ -104,21 +105,24 @@ impl AppInventory {
                     to: app_of(to),
                 })
                 .collect(),
-            merges: merged_settings::read(merges, &bundles),
+            merges: merged_settings::read(merges, |name| owner(name, &bundles)),
             problems,
         }
     }
 }
 
-pub fn config<T: for<'de> Deserialize<'de> + Default>(name: &str, problems: &mut Vec<String>) -> T {
-    let path = wsctl_core::paths::config(name);
-    let Ok(raw) = std::fs::read_to_string(&path) else {
-        return T::default();
-    };
-    serde_json::from_str(&raw).unwrap_or_else(|error| {
-        problems.push(format!("{} could not be read: {error}", path.display()));
-        T::default()
-    })
+fn owner(name: &str, installed: &[AppBundle]) -> Option<AppLink> {
+    installed
+        .iter()
+        .filter(|app| {
+            let slug = apps::brew::slug(&app.name);
+            !slug.is_empty() && (name == slug || name.starts_with(&format!("{slug}-")))
+        })
+        .max_by_key(|app| app.name.len())
+        .map(|app| AppLink {
+            name: app.name.clone(),
+            path: app.path.clone(),
+        })
 }
 
 fn installed() -> Vec<AppBundle> {

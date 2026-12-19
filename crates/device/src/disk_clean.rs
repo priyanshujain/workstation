@@ -1,30 +1,35 @@
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, TryLockError, mpsc};
+use std::sync::{Mutex, MutexGuard, TryLockError};
 
-use block2::RcBlock;
 use disk::candidates::{self, Candidate};
 use disk::cleanup::CleanAction;
 use disk::conventions::Kind;
 use disk::liveness::Liveness;
-use objc2::{MainThreadMarker, MainThreadOnly, sel};
-use objc2_app_kit::{
-    NSAlert, NSAlertFirstButtonReturn, NSAlertStyle, NSButton, NSModalResponse, NSWindow,
-};
-use objc2_foundation::{NSRect, NSString};
-use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager};
+use serde::{Deserialize, Serialize};
 
 use crate::disk_kind::{self, Snapshot};
 use crate::disk_usage::Amount;
 use crate::tilde;
 
-const LABEL: &str = "main";
-const PROGRESS: &str = "disk-clean-progress";
 const LISTED_IN_SHEET: usize = 5;
 
 static CLEANING: Mutex<()> = Mutex::new(());
 
-#[derive(Serialize, Default)]
+#[derive(Serialize, Deserialize, Default)]
+pub struct CleanPlan {
+    pub ready: Vec<String>,
+    pub sheet: Sheet,
+    skipped: Vec<Outcome>,
+    gone: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize, Default)]
+pub struct Sheet {
+    pub title: String,
+    pub detail: String,
+}
+
+#[derive(Serialize, Deserialize, Default)]
 pub struct CleanResult {
     cancelled: bool,
     freed: Option<Amount>,
@@ -34,71 +39,88 @@ pub struct CleanResult {
     gone: Vec<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 struct Outcome {
     path: String,
     detail: String,
 }
 
-struct Sheet {
-    title: String,
-    detail: String,
+struct Sorted {
+    ready: Vec<Candidate>,
+    held: Vec<(&'static str, &'static str)>,
+    skipped: Vec<Outcome>,
 }
 
-pub fn run(app: &AppHandle, kind: &str, paths: Vec<String>) -> Result<CleanResult, String> {
-    let _only_one = only_one()?;
-    let snapshot = Snapshot::load(kind)?;
-    let (wanted, gone) = requested(&snapshot, paths)?;
-    let mut result = CleanResult {
-        gone: gone
-            .iter()
-            .map(|path| tilde::shorten(Path::new(path)))
-            .collect(),
-        ..CleanResult::default()
-    };
-    if wanted.is_empty() {
-        return Ok(result);
-    }
-    progress(app, format!("Measuring {}…", count(wanted.len(), "folder")));
-    let closed = disk::platform::closed_paths();
-    let chosen = candidates::choose(candidates::discover(&closed), &wanted, &closed)
-        .map_err(|error| format!("{error:#}"))?;
-    let chosen = candidates::measured(chosen, &closed);
-    let live = Liveness::snapshot();
-    let mut ready = Vec::new();
-    let mut held = Vec::new();
-    for candidate in chosen {
-        match disk_kind::blocker(&candidate.target, &live) {
-            Some((state, reason)) => {
-                held.push((state, noun(&candidate)));
-                result.skipped.push(Outcome {
-                    path: shown(&candidate),
-                    detail: reason,
-                });
-            }
-            None => ready.push(candidate),
+impl CleanPlan {
+    pub fn cancelled(self) -> CleanResult {
+        CleanResult {
+            cancelled: true,
+            ..self.nothing_ready()
         }
     }
-    if ready.is_empty() {
-        return Ok(result);
+
+    pub fn nothing_ready(self) -> CleanResult {
+        CleanResult {
+            skipped: self.skipped,
+            gone: self.gone,
+            ..CleanResult::default()
+        }
     }
-    progress(app, "Waiting for you to confirm…".into());
-    let sheet = sheet(&snapshot, &ready, &held);
-    if !confirm(app, sheet)? {
-        result.cancelled = true;
-        return Ok(result);
+
+    pub fn finished(self, mut result: CleanResult) -> CleanResult {
+        result.skipped.extend(self.skipped);
+        result.gone.extend(self.gone);
+        result
     }
+}
+
+pub fn plan(
+    kind: &str,
+    paths: Vec<String>,
+    progress: &dyn Fn(String),
+) -> Result<CleanPlan, String> {
+    let snapshot = safe(kind)?;
+    let (wanted, gone) = requested(&snapshot, paths)?;
+    let gone = shortened(&gone);
+    if wanted.is_empty() {
+        return Ok(CleanPlan {
+            gone,
+            ..CleanPlan::default()
+        });
+    }
+    let sorted = sorted(&wanted, progress)?;
+    Ok(CleanPlan {
+        sheet: sheet(&snapshot, &sorted.ready, &sorted.held),
+        ready: wanted
+            .into_iter()
+            .filter(|path| is_among(path, &sorted.ready))
+            .collect(),
+        skipped: sorted.skipped,
+        gone,
+    })
+}
+
+pub fn clean(
+    kind: &str,
+    paths: Vec<String>,
+    progress: &dyn Fn(String),
+) -> Result<CleanResult, String> {
+    let _only_one = only_one()?;
+    let (wanted, gone) = requested(&safe(kind)?, paths)?;
+    let sorted = sorted(&wanted, progress)?;
+    let mut result = CleanResult {
+        gone: shortened(&gone),
+        skipped: sorted.skipped,
+        ..CleanResult::default()
+    };
     let mut freed = 0;
-    for (index, candidate) in ready.iter().enumerate() {
-        progress(
-            app,
-            format!(
-                "Cleaning {} of {}: {}",
-                index + 1,
-                ready.len(),
-                shown(candidate)
-            ),
-        );
+    for (index, candidate) in sorted.ready.iter().enumerate() {
+        progress(format!(
+            "Cleaning {} of {}: {}",
+            index + 1,
+            sorted.ready.len(),
+            shown(candidate)
+        ));
         match candidate.target.clean() {
             Ok(bytes) => {
                 freed += bytes;
@@ -117,7 +139,7 @@ pub fn run(app: &AppHandle, kind: &str, paths: Vec<String>) -> Result<CleanResul
         }
     }
     result.freed = Some(Amount::new(freed));
-    progress(app, format!("Measuring {kind} again…"));
+    progress(format!("Measuring {kind} again…"));
     disk::report::load_refreshing(
         &disk::projects::default_roots(),
         disk::projects::MAX_DEPTH,
@@ -125,6 +147,57 @@ pub fn run(app: &AppHandle, kind: &str, paths: Vec<String>) -> Result<CleanResul
         &[kind.to_string()],
     );
     Ok(result)
+}
+
+fn sorted(names: &[String], progress: &dyn Fn(String)) -> Result<Sorted, String> {
+    progress(format!("Measuring {}…", count(names.len(), "folder")));
+    let closed = disk::platform::closed_paths();
+    let chosen = candidates::choose(candidates::discover(&closed), names, &closed)
+        .map_err(|error| format!("{error:#}"))?;
+    let live = Liveness::snapshot();
+    let mut sorted = Sorted {
+        ready: Vec::new(),
+        held: Vec::new(),
+        skipped: Vec::new(),
+    };
+    for candidate in candidates::measured(chosen, &closed) {
+        match disk_kind::blocker(&candidate.target, &live) {
+            Some((state, reason)) => {
+                sorted.held.push((state, noun(&candidate)));
+                sorted.skipped.push(Outcome {
+                    path: shown(&candidate),
+                    detail: reason,
+                });
+            }
+            None => sorted.ready.push(candidate),
+        }
+    }
+    Ok(sorted)
+}
+
+fn shortened(paths: &[String]) -> Vec<String> {
+    paths
+        .iter()
+        .map(|path| tilde::shorten(Path::new(path)))
+        .collect()
+}
+
+fn is_among(path: &str, candidates: &[Candidate]) -> bool {
+    let canonical = |path: &Path| path.canonicalize().ok();
+    let wanted = canonical(Path::new(path));
+    wanted.is_some()
+        && candidates
+            .iter()
+            .any(|candidate| candidate.target.path().and_then(canonical) == wanted)
+}
+
+fn safe(kind: &str) -> Result<Snapshot, String> {
+    let snapshot = Snapshot::load(kind)?;
+    if snapshot.is_safe() {
+        Ok(snapshot)
+    } else {
+        Err(format!("{kind} is not marked safe to clean"))
+    }
 }
 
 fn only_one() -> Result<MutexGuard<'static, ()>, String> {
@@ -139,12 +212,6 @@ fn requested(
     snapshot: &Snapshot,
     paths: Vec<String>,
 ) -> Result<(Vec<String>, Vec<String>), String> {
-    if !snapshot.is_safe() {
-        return Err(format!(
-            "{} is not marked safe to clean",
-            snapshot.line.name
-        ));
-    }
     if paths.is_empty() {
         return Err("name at least one path to clean".into());
     }
@@ -278,53 +345,4 @@ fn sheet(snapshot: &Snapshot, ready: &[Candidate], held: &[(&str, &str)]) -> She
         title,
         detail: detail.join("\n"),
     }
-}
-
-fn progress(app: &AppHandle, text: String) {
-    let _ = app.emit_to(LABEL, PROGRESS, text);
-}
-
-fn confirm(app: &AppHandle, sheet: Sheet) -> Result<bool, String> {
-    let (answer, answered) = mpsc::channel();
-    let handle = app.clone();
-    app.run_on_main_thread(move || {
-        let Some(main) = MainThreadMarker::new() else {
-            return;
-        };
-        let Some(pointer) = handle
-            .get_webview_window(LABEL)
-            .and_then(|window| window.ns_window().ok())
-        else {
-            return;
-        };
-        // SAFETY: the settings window is alive on the main thread while this closure runs.
-        let sheet_window = unsafe { &*(pointer as *const NSWindow) };
-        let alert = NSAlert::new(main);
-        alert.setAlertStyle(NSAlertStyle::Warning);
-        alert.setMessageText(&NSString::from_str(&sheet.title));
-        alert.setInformativeText(&NSString::from_str(&sheet.detail));
-        alert
-            .addButtonWithTitle(&NSString::from_str("Clean"))
-            .setHasDestructiveAction(true);
-        let cancel = alert.addButtonWithTitle(&NSString::from_str("Cancel"));
-        cancel.setKeyEquivalent(&NSString::from_str("\r"));
-        let escape = NSButton::initWithFrame(NSButton::alloc(main), NSRect::ZERO);
-        escape.setKeyEquivalent(&NSString::from_str("\u{1b}"));
-        // SAFETY: the alert keeps the Cancel button alive for as long as this button exists.
-        unsafe {
-            escape.setTarget(Some(&cancel));
-            escape.setAction(Some(sel!(performClick:)));
-        }
-        escape.setTransparent(true);
-        alert.layout();
-        if let Some(content) = alert.window().contentView() {
-            content.addSubview(&escape);
-        }
-        let handler = RcBlock::new(move |response: NSModalResponse| {
-            let _ = answer.send(response == NSAlertFirstButtonReturn);
-        });
-        alert.beginSheetModalForWindow_completionHandler(sheet_window, Some(&handler));
-    })
-    .map_err(|error| error.to_string())?;
-    Ok(answered.recv().unwrap_or(false))
 }
