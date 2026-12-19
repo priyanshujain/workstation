@@ -9,7 +9,11 @@ rustPlatform.buildRustPackage {
   tauriBuildFlags = [ "--bundles" "app" ];
   doCheck = false;
   postInstall = ''
-    cp ${wsctl}/bin/wsctl ${wsctl}/bin/wsctl-askpass ${wsctl}/bin/wsctl-defaults $out/Applications/Workstation.app/Contents/MacOS/
+    contents=$out/Applications/Workstation.app/Contents
+    cp ${wsctl}/bin/wsctl ${wsctl}/bin/wsctl-askpass $contents/MacOS/
+    mkdir -p $contents/Resources
+    cp ${wsctl}/bin/wsctl-defaults $contents/Resources/
+    ln -s ../Resources/wsctl-defaults $contents/MacOS/wsctl-defaults
   '';
   meta = {
     description = "Workstation menu bar app, with the wsctl command inside";
