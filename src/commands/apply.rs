@@ -501,12 +501,11 @@ pub mod linux {
                 "    {}",
                 style(format!("sync to the Arch Linux Archive of {date}")).dim()
             );
-            if dry_run {
-                return Ok(());
+            if !dry_run {
+                let mut args = vec!["pacman", "-Syyuu", "--needed", "--noconfirm"];
+                args.extend(pacman.packages.iter().map(String::as_str));
+                run_sudo(&args)?;
             }
-            let mut args = vec!["pacman", "-Syyuu", "--needed", "--noconfirm"];
-            args.extend(pacman.packages.iter().map(String::as_str));
-            run_sudo(&args)?;
         } else if !missing.is_empty() {
             println!(
                 "    {}",
