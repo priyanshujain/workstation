@@ -40,14 +40,14 @@
 
     <nav id="pages" aria-label="Settings pages">
       <div class="titlebar" data-tauri-drag-region></div>
+      <label class="search">
+        <svg aria-hidden="true"><use href="#icon-search" /></svg>
+        <input id="search" type="search" placeholder="Search" aria-label="Search settings" spellcheck="false" autocomplete="off">
+      </label>
       <label id="device-picker" class="device" hidden>
         <svg aria-hidden="true"><use href="#icon-system" /></svg>
         <select id="device" aria-label="Device"></select>
         <svg class="chevron" aria-hidden="true"><use href="#icon-chevron" /></svg>
-      </label>
-      <label class="search">
-        <svg aria-hidden="true"><use href="#icon-search" /></svg>
-        <input id="search" type="search" placeholder="Search" aria-label="Search settings" spellcheck="false" autocomplete="off">
       </label>
       <p id="jobs-label" class="group-label">Jobs</p>
       <div id="job-pages"></div>

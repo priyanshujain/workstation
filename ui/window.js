@@ -276,7 +276,9 @@ async function openRemembered() {
   await go(page, isDevice(device) ? device : THIS_MAC)
 }
 
-for (const page of [home, ...selected.fixed]) nav.insertBefore(link(page.id, page.title, page.icon, page.colour), jobsLabel)
+const addLink = (page, before) => nav.insertBefore(link(page.id, page.title, page.icon, page.colour), before)
+addLink(home, element('device-picker'))
+for (const page of selected.fixed) addLink(page, jobsLabel)
 search.addEventListener('input', filter)
 back.addEventListener('click', () => step(-1))
 forward.addEventListener('click', () => step(1))

@@ -78,7 +78,7 @@ button:focus-visible { box-shadow: var(--ring); }
 
 nav { flex: none; display: flex; flex-direction: column; gap: 1px; width: 220px; padding: 0 10px 12px; overflow-y: auto; background: var(--sidebar); }
 .titlebar { flex: none; height: 52px; }
-.device { display: flex; align-items: center; gap: 8px; position: relative; flex: none; height: 32px; margin-bottom: 8px; padding: 0 8px; border-radius: 10px; background: var(--control); }
+.device { display: flex; align-items: center; gap: 8px; position: relative; flex: none; height: 32px; margin: 14px 0 6px; padding: 0 8px; border-radius: 10px; background: var(--control); }
 .device:hover { background: var(--control-hover); }
 .device:focus-within { box-shadow: var(--ring); }
 .device select { flex: 1; min-width: 0; height: 100%; border: 0; outline: none; font: inherit; font-weight: 600; color: inherit; background: none; -webkit-appearance: none; appearance: none; text-overflow: ellipsis; }
