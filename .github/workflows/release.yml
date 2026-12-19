@@ -13,7 +13,6 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
-  BIN_NAME: wsctl
 
 jobs:
   build:
@@ -25,8 +24,16 @@ jobs:
         include:
           - target: aarch64-apple-darwin
             runner: macos-latest
+            clipsync: true
           - target: x86_64-apple-darwin
             runner: macos-26-intel
+            clipsync: false
+          - target: x86_64-unknown-linux-gnu
+            runner: ubuntu-22.04
+            clipsync: true
+          - target: aarch64-unknown-linux-gnu
+            runner: ubuntu-22.04-arm
+            clipsync: true
     steps:
       - uses: actions/checkout@v4
 
@@ -39,6 +46,11 @@ jobs:
             tag="${GITHUB_REF#refs/tags/}"
           fi
           version="${tag#v}"
+          crate_version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+          if [ "$crate_version" != "$version" ]; then
+            echo "::error::Cargo.toml version $crate_version does not match tag $tag"
+            exit 1
+          fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
@@ -57,32 +69,54 @@ jobs:
             target/
           key: ${{ runner.os }}-${{ matrix.target }}-cargo-release-${{ hashFiles('Cargo.lock') }}
 
-      - name: Build release binary
-        run: cargo build --release --locked --target ${{ matrix.target }} --bin "$BIN_NAME"
+      - name: Build wsctl
+        run: cargo build --release --locked --target ${{ matrix.target }} --bin wsctl --bin wsctl-askpass
 
-      - name: Package archive
+      - name: Set up Go
+        if: matrix.clipsync
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: clipboard/go.mod
+
+      - name: Build clipsync
+        if: matrix.clipsync
+        working-directory: clipboard
+        env:
+          CGO_ENABLED: ${{ runner.os == 'macOS' && '1' || '0' }}
+        run: go build -trimpath -ldflags "-s -w" -o "$RUNNER_TEMP/clipsync" .
+
+      - name: Package archives
         id: package
         run: |
           set -euo pipefail
-          name="${BIN_NAME}-${{ steps.tag.outputs.version }}-${{ matrix.target }}"
-          staging="dist/$name"
-          mkdir -p "$staging"
-          cp "target/${{ matrix.target }}/release/$BIN_NAME" "$staging/"
-          cp README.md "$staging/" 2>/dev/null || true
-          # Strip is best-effort; ignore failures (e.g. unsupported flags)
-          strip "$staging/$BIN_NAME" || true
-          tar -czf "dist/$name.tar.gz" -C dist "$name"
-          shasum -a 256 "dist/$name.tar.gz" | awk '{print $1}' > "dist/$name.tar.gz.sha256"
-          echo "archive=dist/$name.tar.gz" >> "$GITHUB_OUTPUT"
-          echo "checksum=dist/$name.tar.gz.sha256" >> "$GITHUB_OUTPUT"
+          package() {
+            name="$1-${{ steps.tag.outputs.version }}-${{ matrix.target }}"
+            shift
+            staging="dist/$name"
+            mkdir -p "$staging"
+            cp "$@" "$staging/"
+            tar -czf "dist/$name.tar.gz" -C dist "$name"
+            if command -v sha256sum >/dev/null; then
+              sha256sum "dist/$name.tar.gz" | awk '{print $1}' > "dist/$name.tar.gz.sha256"
+            else
+              shasum -a 256 "dist/$name.tar.gz" | awk '{print $1}' > "dist/$name.tar.gz.sha256"
+            fi
+            rm -rf "$staging"
+          }
+          release_dir="target/${{ matrix.target }}/release"
+          strip "$release_dir/wsctl" "$release_dir/wsctl-askpass" || true
+          package wsctl "$release_dir/wsctl" "$release_dir/wsctl-askpass"
+          if [ "${{ matrix.clipsync }}" = "true" ]; then
+            package clipsync "$RUNNER_TEMP/clipsync"
+          fi
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.target }}
           path: |
-            ${{ steps.package.outputs.archive }}
-            ${{ steps.package.outputs.checksum }}
+            dist/*.tar.gz
+            dist/*.sha256
           if-no-files-found: error
           retention-days: 7
 
@@ -127,3 +161,65 @@ jobs:
               --title "$tag" \
               --generate-notes
           fi
+
+  record:
+    name: Record release hashes
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Resolve tag
+        id: tag
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            tag="${{ github.event.inputs.tag }}"
+          else
+            tag="${GITHUB_REF#refs/tags/}"
+          fi
+          echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Download checksums
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Commit nix/release.json
+        env:
+          VERSION: ${{ steps.tag.outputs.version }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          sri() {
+            python3 -I -c 'import base64,sys; print("sha256-" + base64.b64encode(bytes.fromhex(open(sys.argv[1]).read().strip())).decode())' "$1"
+          }
+          entries() {
+            for file in dist/"$1"-"$VERSION"-*.tar.gz.sha256; do
+              target="${file#dist/$1-$VERSION-}"
+              target="${target%.tar.gz.sha256}"
+              jq -n --arg target "$target" --arg hash "$(sri "$file")" '{($target): $hash}'
+            done | jq -s 'add'
+          }
+          for attempt in 1 2 3 4 5; do
+            git fetch origin main
+            git reset --hard origin/main
+            jq -n --arg version "$VERSION" --argjson wsctl "$(entries wsctl)" --argjson clipsync "$(entries clipsync)" \
+              '{version: $version, wsctl: $wsctl, clipsync: $clipsync}' > nix/release.json
+            if git diff --quiet nix/release.json; then
+              exit 0
+            fi
+            git add nix/release.json
+            git commit -m "chore(release): record $VERSION hashes"
+            if git push origin HEAD:main; then
+              exit 0
+            fi
+            sleep $((attempt * 5))
+          done
+          echo "::error::could not push nix/release.json after 5 attempts"
+          exit 1
