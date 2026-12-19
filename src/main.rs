@@ -32,7 +32,7 @@ fn use_askpass_without_terminal() {
 }
 
 fn use_packaged_tools() {
-    let Some(tools) = option_env!("WORKSTATION_TOOLS") else {
+    let Some(tools) = wsctl_core::packaged::value("WORKSTATION_TOOLS") else {
         return;
     };
     let mut path = std::env::var_os("PATH").unwrap_or_default();

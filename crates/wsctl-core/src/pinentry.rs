@@ -11,8 +11,8 @@ pub fn find() -> Option<PathBuf> {
     {
         return Some(PathBuf::from(explicit));
     }
-    if let Some(packaged) = option_env!("WORKSTATION_PINENTRY_DEFAULT") {
-        return Some(PathBuf::from(packaged));
+    if let Some(packaged) = crate::packaged::path("WORKSTATION_PINENTRY_DEFAULT") {
+        return Some(packaged);
     }
     let path = std::env::var_os("PATH")?;
     PINENTRIES.iter().find_map(|name| {

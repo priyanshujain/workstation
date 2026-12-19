@@ -1,6 +1,7 @@
 pub mod command;
 pub mod error;
 pub mod home_patterns;
+pub mod packaged;
 pub mod paths;
 pub mod pinentry;
 pub mod privilege;
