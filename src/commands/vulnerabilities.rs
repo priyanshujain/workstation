@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
@@ -86,7 +86,12 @@ fn generations() -> Vec<PathBuf> {
             .join(user)
             .join("home-manager"),
     ];
-    let mut found: Vec<PathBuf> = system.into_iter().filter(|path| path.exists()).collect();
-    found.extend(home.into_iter().find(|path| path.exists()));
+    let mut found: Vec<PathBuf> = system.iter().filter_map(|path| store_path(path)).collect();
+    found.extend(home.iter().find_map(|path| store_path(path)));
     found
+}
+
+fn store_path(generation: &Path) -> Option<PathBuf> {
+    let path = generation.canonicalize().ok()?;
+    path.starts_with("/nix/store").then_some(path)
 }
