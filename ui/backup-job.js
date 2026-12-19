@@ -11,9 +11,9 @@ function setRow(set) {
   return node
 }
 
-function lastRun(runs) {
+function lastRun(job, runs) {
   const [last] = runs
-  if (!last) return row('Last run', 'Never')
+  if (!last) return row('Last run', job.since ? ago(job.since) : 'Never')
   const result = OUTCOME_WORDS[outcomeOf(last)]
   return row('Last run', `${result} ${ago(last.finished)}`, `${when(last.started)}, took ${span(Math.max(0, last.finished - last.started))}`)
 }
@@ -25,9 +25,9 @@ export const backupExtras = ({ host }) => {
     mount(target) {
       holder = target
     },
-    async refresh(_job, runs) {
+    async refresh(job, runs) {
       const backup = await host.backupSets()
-      const view = JSON.stringify([backup, runs[0]])
+      const view = JSON.stringify([backup, runs[0], job.since])
       if (view === shown) return
       shown = view
       if (backup.problem) {
@@ -36,7 +36,7 @@ export const backupExtras = ({ host }) => {
       }
       holder.replaceChildren(
         heading('Destination'),
-        card(row('Copies go to', backup.destination ?? 'Not set up'), lastRun(runs)),
+        card(row('Copies go to', backup.destination ?? 'Not set up'), lastRun(job, runs)),
         heading('Sets'),
         backup.sets.length ? card(...backup.sets.map(setRow)) : card(quiet('No backup sets are declared.')),
       )
