@@ -1,14 +1,22 @@
 {
-  "version": "0.1.5",
+  "version": "0.1.6",
   "wsctl": {
-    "aarch64-apple-darwin": "sha256-LcXQKiS/IjIYtcsZ9n80ooI7EWhDaFpt8Dw05OyotUw=",
-    "aarch64-unknown-linux-gnu": "sha256-4O49TbYYxalqXMTYUa3fTxURkc72VhM4n1aTwdAzSS4=",
-    "x86_64-apple-darwin": "sha256-2u4a0OQiI7Si6kZcPEonSMFOe9Sxb5Xq+0OrfBdEiZk=",
-    "x86_64-unknown-linux-gnu": "sha256-PI5IFKG72NdLOH1grgVinjzLu4P3ujk3chyGIWjJF6w="
+    "aarch64-apple-darwin": "sha256-UlIDLWZCrnUIuL+/y7W8PG0Z/DWaBNhF2WkqHmfcdVY=",
+    "aarch64-unknown-linux-gnu": "sha256-Z4PgnJSNmU5r27yC7ZmULvXMs9Q1oCFNjvJiyGJkQzA=",
+    "x86_64-apple-darwin": "sha256-hzrp6jJx4zwHJtLSqvLMhz+LCLi4emKERdhRL6Y2aIg=",
+    "x86_64-unknown-linux-gnu": "sha256-RLRhn1nSi5Uzl2BKK/gKBbxS7u6+ButrgtDCvT6Hpu4="
   },
   "clipsync": {
-    "aarch64-apple-darwin": "sha256-DtnkhqRKlwUQPscmFgJ2Xp5sClShWQeHrwDZHXWN/Sw=",
-    "aarch64-unknown-linux-gnu": "sha256-qN0glagWR1hnTDOwVrnSpqXTSYJ+rB9AkohbYYiFFaQ=",
-    "x86_64-unknown-linux-gnu": "sha256-5bm3/DKl17FDGc6UzL1TAVl9ciwdOUfQsW3FB6ZOogQ="
+    "aarch64-apple-darwin": "sha256-uIvcTLI2t9XpgSqdRoaNevUbWsGvBD7t5lvVT1z/e4A=",
+    "aarch64-unknown-linux-gnu": "sha256-aKTxhQb87BE5XBNr3Ovn+I/mQEga7GpYXf2TpJcfYZw=",
+    "x86_64-unknown-linux-gnu": "sha256-TiARP+cfCIRLiv+3PHAFskNp/kOc73AHsJ3R0MC7u6U="
+  },
+  "docker-proxy": {
+    "aarch64-apple-darwin": "sha256-w1sx7L9S1d6otLCt0ZaYrX+k3EYCJwudEq/SpzOcEjk=",
+    "aarch64-unknown-linux-gnu": "sha256-6YU8/KXuQGyTfj2GEewW0eCrpEFG6Zkt2VCFAdWMga0=",
+    "x86_64-unknown-linux-gnu": "sha256-86UHOPhiTLS5hzaSv4WL+3Dzxhxk6Cc3x4mTJTYFCGo="
+  },
+  "workstation-app": {
+    "aarch64-apple-darwin": "sha256-lz+p0eX1D8Nm9c4v2eo9wKBdzq6rPo1SUEM7ecnydd4="
   }
 }
