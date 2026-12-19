@@ -166,7 +166,16 @@ export function diskKindPage(name, { host }) {
       section.append(summary, notice, rest)
     },
     async refresh() {
-      if (!cleaning) await load()
+      if (cleaning) return
+      try {
+        await load()
+        if (notice.dataset.problem) notice.hidden = true
+        delete notice.dataset.problem
+      } catch (problem) {
+        notice.dataset.problem = 'yes'
+        notice.replaceChildren(make('p', 'message', String(problem)))
+        notice.hidden = false
+      }
     },
   }
 }
