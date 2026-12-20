@@ -14,6 +14,10 @@
 - A message with a question in it gets an answer only. Never act on it until I confirm.
 - Ask before any delete, archive or removal, every time. A blanket "yes" or "stop asking" never covers deletions.
 - Agent rules go in `AGENTS.md`, never `CLAUDE.md`.
+- The Linux machine is a server with no UI. Anything UI, such as the app, popups and password dialogs, is for the Mac only.
+  Never propose, build or test UI for Linux. Sudo there asks for no password.
+- The Mac reaches the Linux machine, never the reverse. Never build anything that needs Linux to connect to the Mac.
+  PJ grants that access for a short time when needed.
 - Run `wsctl apply` from your own shell. It opens its own password popup. Never open a Rex pane, tab or terminal for it.
 - Get a Fable agent to review all development work before you call it done. During long work, get one every 2 hours too.
 - All work is reproducible and program-driven: the result comes from committed code, Nix configuration or CI that can
