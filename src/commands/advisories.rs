@@ -25,6 +25,8 @@ struct Finding {
     severity: Option<String>,
     fixed: Option<String>,
     url: String,
+    #[serde(default)]
+    fix_unknown: bool,
 }
 
 pub fn check() -> Result<(Vec<Advisory>, Vec<String>)> {
@@ -52,7 +54,7 @@ pub fn check() -> Result<(Vec<Advisory>, Vec<String>)> {
 struct Sources {
     node: Option<node::Index>,
     nvd: nvd::Client,
-    python_releases: BTreeMap<String, bool>,
+    python_releases: BTreeMap<String, Result<bool, String>>,
     notes: Vec<String>,
 }
 
@@ -90,12 +92,10 @@ impl Sources {
         let releases = &mut self.python_releases;
         let notes = &mut self.notes;
         keep_released(findings, notes, |fix| {
-            if let Some(known) = releases.get(fix) {
-                return Ok(*known);
-            }
-            let released = python_released(fix)?;
-            releases.insert(fix.to_string(), released);
-            Ok(released)
+            let known = releases
+                .entry(fix.to_string())
+                .or_insert_with(|| python_released(fix).map_err(|error| format!("{error:#}")));
+            known.clone().map_err(|error| anyhow::anyhow!(error))
         })
     }
 }
@@ -118,6 +118,7 @@ fn keep_released(
                             notes.push(note);
                         }
                         finding.fixed = None;
+                        finding.fix_unknown = true;
                     }
                 }
             }
@@ -128,20 +129,9 @@ fn keep_released(
 
 fn python_released(version: &str) -> Result<bool> {
     let url = format!("https://www.python.org/ftp/python/{version}/Python-{version}.tar.xz");
-    let mut command = Command::new("curl");
-    command
-        .args(["--disable", "--proto", "=https", "--proto-redir", "=https"])
-        .args(["--head", "--silent", "--show-error", "--location"])
-        .args(["--max-time", "60", "--output", "/dev/null"])
-        .args(["--write-out", "%{http_code}"])
-        .arg(&url);
-    let out = deadline::run(&mut command, CURL_LIMIT)?;
-    if !out.status.success() {
-        bail!("{url}: {}", String::from_utf8_lossy(&out.stderr).trim());
-    }
-    match String::from_utf8_lossy(&out.stdout).trim() {
-        "200" => Ok(true),
-        "404" => Ok(false),
+    match deadline::head_status(&url)? {
+        200 => Ok(true),
+        404 => Ok(false),
         other => bail!("{url} answered {other}"),
     }
 }
@@ -153,15 +143,18 @@ fn advisory(item: &Installed, findings: Vec<Finding>) -> Option<Advisory> {
     let mut ids: Vec<String> = findings.iter().flat_map(|f| f.ids.clone()).collect();
     ids.sort();
     ids.dedup();
+    let fixed = update_to(
+        &item.version,
+        findings.iter().filter_map(|f| f.fixed.as_deref()),
+    );
+    let fixed_is_none = fixed.is_none();
     Some(Advisory {
         name: item.name(),
         installed: item.version.clone(),
         ids,
         severity: worst.severity.clone(),
-        fixed: update_to(
-            &item.version,
-            findings.iter().filter_map(|f| f.fixed.as_deref()),
-        ),
+        fixed,
+        fix_unknown: fixed_is_none && findings.iter().any(|f| f.fix_unknown),
         url: worst.url.clone(),
     })
 }
@@ -292,6 +285,7 @@ mod tests {
             severity: None,
             fixed: fixed.map(String::from),
             url: String::new(),
+            fix_unknown: false,
         }
     }
 
@@ -320,7 +314,7 @@ mod tests {
             &mut notes,
             |_| bail!("timed out"),
         );
-        assert!(kept.iter().all(|f| f.fixed.is_none()));
+        assert!(kept.iter().all(|f| f.fixed.is_none() && f.fix_unknown));
         assert_eq!(notes.len(), 1);
         assert!(notes[0].contains("3.15.3"));
     }

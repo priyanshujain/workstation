@@ -104,6 +104,7 @@ fn parse(response: &Value, vendor: &str, product: &str, version: &str) -> Vec<Fi
                 severity: base_severity(&cve["metrics"]),
                 fixed,
                 url: format!("https://nvd.nist.gov/vuln/detail/{id}"),
+                fix_unknown: false,
             })
         })
         .collect()

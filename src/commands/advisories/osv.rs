@@ -166,6 +166,7 @@ fn finding(vulnerability: Vulnerability, version: &str) -> Finding {
         } else {
             cves
         },
+        fix_unknown: false,
     }
 }
 

@@ -47,6 +47,7 @@ impl Index {
                     .reference
                     .clone()
                     .unwrap_or_else(|| "https://nodejs.org/en/blog/vulnerability".into()),
+                fix_unknown: false,
             })
             .collect()
     }
