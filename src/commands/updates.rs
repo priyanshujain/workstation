@@ -126,7 +126,7 @@ pub fn show() -> Result<()> {
             .fixed
             .as_ref()
             .map(|fixed| format!(" → {fixed}"))
-            .unwrap_or_default();
+            .unwrap_or_else(|| " (no fix released yet)".into());
         Some(format!(
             "{:<20} {}{fix}  {}  {}",
             advisory.name,
