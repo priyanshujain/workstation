@@ -1,23 +1,26 @@
 --- a/src/vulnix/nvd.py
 +++ b/src/vulnix/nvd.py
-@@ -5,6 +5,8 @@
+@@ -5,6 +5,9 @@
  import logging
  import os
  import os.path as p
 +import sys
 +import time
++import zlib
  from datetime import date, datetime, timedelta
  
  import requests
-@@ -20,6 +22,7 @@
+@@ -20,6 +23,9 @@
  
  DEFAULT_MIRROR = "https://nvd.nist.gov/feeds/json/cve/2.0/"
  DEFAULT_CACHE_DIR = "~/.cache/vulnix"
 +DOWNLOAD_ATTEMPTS = 3
++UPDATE_BUDGET_SECONDS = 600
++UNUSABLE_FEED = (OSError, EOFError, ValueError, zlib.error)
  
  _log = logging.getLogger(__name__)
  
-@@ -125,10 +128,24 @@
+@@ -125,10 +131,25 @@
      def update(self):
          """Download archives (if changed) and add CVEs to database."""
          changed = []
@@ -26,17 +29,18 @@
 -            changed.append(arch.download(self.mirror, self.meta))
 -            self.add(arch)
 +        cached_until = self.meta.last_update
++        give_up_at = time.monotonic() + UPDATE_BUDGET_SECONDS
 +        try:
 +            for a in self.relevant_archives():
 +                arch = Archive(a)
-+                changed.append(arch.download(self.mirror, self.meta))
++                changed.append(arch.download(self.mirror, self.meta, give_up_at))
 +                self.add(arch)
-+        except requests.exceptions.RequestException as error:
++        except UNUSABLE_FEED as error:
 +            transaction.abort()
 +            if cached_until <= datetime(1970, 1, 1):
 +                raise
 +            print(
-+                "workstation-stale-nvd: NVD could not be reached ("
++                "workstation-stale-nvd: NVD could not be used ("
 +                + type(error).__name__
 +                + "); scanned with cached data from "
 +                + cached_until.strftime("%Y-%m-%d %H:%M"),
@@ -46,21 +50,58 @@
          if any(changed):
              self.meta.last_update = datetime.now()
              self.reindex()
-@@ -193,8 +210,15 @@
+@@ -183,7 +204,7 @@
+         self.download_uri = f"nvdcve-2.0-{name}.json.gz"
+         self.advisories = {}
+ 
+-    def download(self, mirror, meta):
++    def download(self, mirror, meta, give_up_at):
+         """Fetches compressed JSON data from NIST.
+ 
+         Nothing is done if we have already seen the same version of
+@@ -193,18 +214,36 @@
          """
          url = mirror + self.download_uri
          _log.info("Loading %s", url)
 -        r = requests.get(url, headers=meta.headers_for(url), timeout=10)
 -        r.raise_for_status()
+-        if r.status_code == 200:
+-            _log.debug('Loading JSON feed "%s"', self.name)
+-            self.parse(gzip.decompress(r.content).decode("utf-8"))
+-            meta.update_headers_for(url, r.headers)
+-            return True
+-        _log.debug('Skipping JSON feed "%s" (%s)', self.name, r.reason)
+-        return False
 +        for attempt in range(DOWNLOAD_ATTEMPTS):
 +            try:
-+                r = requests.get(url, headers=meta.headers_for(url), timeout=(10, 90))
++                r = requests.get(
++                    url, headers=meta.headers_for(url), timeout=(10, 90), stream=True
++                )
 +                r.raise_for_status()
-+                break
-+            except requests.exceptions.RequestException:
-+                if attempt == DOWNLOAD_ATTEMPTS - 1:
++                if r.status_code != 200:
++                    _log.debug('Skipping JSON feed "%s" (%s)', self.name, r.reason)
++                    return False
++                body = bytearray()
++                while True:
++                    chunk = r.raw.read1(65536, decode_content=True)
++                    if not chunk:
++                        break
++                    body += chunk
++                    if time.monotonic() > give_up_at:
++                        raise requests.exceptions.Timeout("NVD update took too long")
++                _log.debug('Loading JSON feed "%s"', self.name)
++                self.parse(gzip.decompress(bytes(body)).decode("utf-8"))
++                meta.update_headers_for(url, r.headers)
++                return True
++            except UNUSABLE_FEED:
++                pause = 5 * 3**attempt
++                if attempt == DOWNLOAD_ATTEMPTS - 1 or time.monotonic() + pause > give_up_at:
 +                    raise
-+                time.sleep(5 * 3**attempt)
-         if r.status_code == 200:
-             _log.debug('Loading JSON feed "%s"', self.name)
-             self.parse(gzip.decompress(r.content).decode("utf-8"))
++                time.sleep(pause)
+ 
+     def parse(self, nvd_json):
+         added = 0
++        self.advisories = {}
+         raw = json.loads(nvd_json)
+         for item in raw["vulnerabilities"]:
+             try:
