@@ -184,7 +184,10 @@ mod os {
     use super::{PACKAGES_LIMIT, Target, deadline};
 
     enum Pacman {
-        Snapshot { date: String, today: String },
+        Snapshot {
+            date: String,
+            latest: Result<String, String>,
+        },
         Mirrors(Vec<String>),
     }
 
@@ -199,10 +202,10 @@ mod os {
             PACKAGES_LIMIT,
         )?)?;
         if let Some(date) = snapshot {
-            let today = deadline::output("date", &["+%F"], PACKAGES_LIMIT)?
-                .trim()
-                .to_string();
-            return Ok(Pacman::Snapshot { date, today });
+            let latest = super::super::snapshot::newest_published()
+                .map(|published| super::super::snapshot::newer_of(&date, published))
+                .map_err(|error| format!("{error:#}"));
+            return Ok(Pacman::Snapshot { date, latest });
         }
         let out = deadline::run(
             &mut std::process::Command::new("checkupdates"),
@@ -214,12 +217,26 @@ mod os {
 
     pub fn outdated_packages(flake: &str) -> Result<(Vec<updates::Package>, Vec<String>)> {
         let lines = match pacman(&Target::parse(flake)?)? {
-            Pacman::Snapshot { date, today } if date == today => return Ok(Default::default()),
-            Pacman::Snapshot { date, today } => {
+            Pacman::Snapshot {
+                latest: Err(error), ..
+            } => {
+                let note = format!("pacman.snapshot: newest snapshot not checked: {error}");
+                return Ok((Vec::new(), vec![note]));
+            }
+            Pacman::Snapshot {
+                date,
+                latest: Ok(latest),
+            } if date == latest => {
+                return Ok(Default::default());
+            }
+            Pacman::Snapshot {
+                date,
+                latest: Ok(latest),
+            } => {
                 let package = updates::Package {
                     name: "pacman.snapshot".into(),
                     installed: date,
-                    latest: today,
+                    latest,
                 };
                 return Ok((vec![package], Vec::new()));
             }
@@ -244,14 +261,38 @@ mod os {
     pub fn packages(target: &Target) -> Result<()> {
         println!("{}", style("pacman").bold());
         let pending = match pacman(target)? {
-            Pacman::Snapshot { date, today } => {
+            Pacman::Snapshot {
+                date,
+                latest: Err(error),
+            } => {
                 println!(
-                    "{} pinned to the Arch Linux Archive of {date}, today is {today}",
+                    "{} pinned to the Arch Linux Archive of {date}, newest snapshot not checked: {error}",
+                    style("-").dim()
+                );
+                return Ok(());
+            }
+            Pacman::Snapshot {
+                date,
+                latest: Ok(latest),
+            } if date == latest => {
+                println!(
+                    "{} pinned to the Arch Linux Archive of {date}, the newest published",
+                    style("✓").green()
+                );
+                return Ok(());
+            }
+            Pacman::Snapshot {
+                date,
+                latest: Ok(latest),
+            } => {
+                println!(
+                    "{} pinned to the Arch Linux Archive of {date}, {latest} is published",
                     style("!").yellow()
                 );
                 println!(
                     "    {}",
-                    style("wsctl upgrade --snapshot moves it to today").dim()
+                    style("wsctl upgrade --snapshot moves it to the newest published snapshot")
+                        .dim()
                 );
                 return Ok(());
             }
