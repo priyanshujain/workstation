@@ -88,6 +88,24 @@ pub fn run(command: &mut Command, limit: Duration) -> Result<Finished> {
     Ok(finished)
 }
 
+pub fn head_status(url: &str) -> Result<u16> {
+    let mut command = Command::new("curl");
+    command
+        .args(["--disable", "--proto", "=https", "--proto-redir", "=https"])
+        .args(["--head", "--silent", "--show-error", "--location"])
+        .args(["--max-time", "60", "--output", "/dev/null"])
+        .args(["--write-out", "%{http_code}"])
+        .arg(url);
+    let out = run(&mut command, Duration::from_secs(90))?;
+    if !out.status.success() {
+        bail!("{url}: {}", String::from_utf8_lossy(&out.stderr).trim());
+    }
+    String::from_utf8_lossy(&out.stdout)
+        .trim()
+        .parse()
+        .with_context(|| format!("{url} sent no status"))
+}
+
 pub fn output(program: &str, args: &[&str], limit: Duration) -> Result<String> {
     let out = run(Command::new(program).args(args), limit)?;
     if !out.status.success() {

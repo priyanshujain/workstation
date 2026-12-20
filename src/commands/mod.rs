@@ -24,6 +24,7 @@ pub mod projects;
 pub mod self_cmd;
 pub mod serve;
 pub mod share;
+pub mod snapshot;
 pub mod stale_daemons;
 pub mod table;
 pub mod tabs;
