@@ -32,8 +32,14 @@ fn move_snapshot(target: &Target, dry_run: bool) -> Result<()> {
             target.flake
         );
     };
-    let today = output("date", &["+%F"])?.trim().to_string();
     let raw = std::fs::read_to_string(path)?;
+    let published = super::snapshot::newest_published()?;
+    let pinned = raw
+        .lines()
+        .find_map(pinned_date)
+        .map(str::to_string)
+        .unwrap_or_default();
+    let latest = super::snapshot::newer_of(&pinned, published);
     let mut changed = 0;
     let updated: Vec<String> = raw
         .lines()
@@ -48,7 +54,7 @@ fn move_snapshot(target: &Target, dry_run: bool) -> Result<()> {
                 return line.to_string();
             };
             changed += 1;
-            format!("{}{today}{}", &line[..open], &line[close..])
+            format!("{}{latest}{}", &line[..open], &line[close..])
         })
         .collect();
     if changed != 1 {
@@ -60,7 +66,7 @@ fn move_snapshot(target: &Target, dry_run: bool) -> Result<()> {
     }
     if dry_run {
         println!(
-            "{} would set pacman.snapshot = \"{today}\" in {path}",
+            "{} would set pacman.snapshot = \"{latest}\" in {path}",
             style("-").dim()
         );
         println!("  the preview below uses the current pin");
@@ -68,8 +74,15 @@ fn move_snapshot(target: &Target, dry_run: bool) -> Result<()> {
     }
     std::fs::write(path, out)?;
     println!(
-        "{} pacman.snapshot = \"{today}\" in {path}",
+        "{} pacman.snapshot = \"{latest}\" in {path}",
         style("✓").green()
     );
     Ok(())
+}
+
+fn pinned_date(line: &str) -> Option<&str> {
+    let start = line.find("pacman.snapshot")?;
+    let open = line[start..].find('"').map(|i| start + i + 1)?;
+    let close = line[open..].find('"').map(|i| open + i)?;
+    Some(&line[open..close])
 }

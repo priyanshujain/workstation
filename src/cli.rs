@@ -154,7 +154,7 @@ pub enum Commands {
         /// Inputs to move; every untracked input when none are given
         inputs: Vec<String>,
 
-        /// Move pacman.snapshot to today instead of flake inputs
+        /// Move pacman.snapshot to the newest published snapshot instead of flake inputs
         #[arg(long)]
         snapshot: bool,
 
