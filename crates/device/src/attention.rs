@@ -99,7 +99,12 @@ fn of_updates(updates: Option<PendingUpdates>) -> Vec<Item> {
     let Some(updates) = updates else {
         return Vec::new();
     };
-    let mut items: Vec<Item> = updates.advisories.iter().map(of_advisory).collect();
+    let mut items: Vec<Item> = updates
+        .advisories
+        .iter()
+        .filter(|advisory| has_action(advisory))
+        .map(of_advisory)
+        .collect();
     let outdated = updates.inputs_behind + updates.packages_outdated;
     if outdated > 0 {
         items.push(Item {
@@ -141,14 +146,26 @@ fn of_updates(updates: Option<PendingUpdates>) -> Vec<Item> {
     items
 }
 
-fn of_advisory(advisory: &Advisory) -> Item {
-    let severity = advisory
+fn severity_of(advisory: &Advisory) -> String {
+    advisory
         .severity
         .as_deref()
         .map(str::trim)
         .unwrap_or_default()
-        .to_lowercase();
-    let serious = matches!(severity.as_str(), "high" | "critical");
+        .to_lowercase()
+}
+
+fn is_serious(severity: &str) -> bool {
+    matches!(severity, "high" | "critical")
+}
+
+fn has_action(advisory: &Advisory) -> bool {
+    advisory.fixed.is_some() || is_serious(&severity_of(advisory))
+}
+
+fn of_advisory(advisory: &Advisory) -> Item {
+    let severity = severity_of(advisory);
+    let serious = is_serious(&severity);
     let title = match &advisory.fixed {
         Some(fixed) => format!("Update {} {} to {fixed}", advisory.name, advisory.installed),
         None => format!(
@@ -161,7 +178,11 @@ fn of_advisory(advisory: &Advisory) -> Item {
         urgent: serious,
         title,
         detail: format!("{severity}, {}.", count(advisory.ids.len(), "CVE", "CVEs")),
-        action: "Read the advisory, then update",
+        action: if advisory.fixed.is_some() {
+            "Read the advisory, then update"
+        } else {
+            "Read the advisory; no fix is released yet"
+        },
         kind: if serious { "security" } else { "advisory" },
         url: Some(advisory.url.clone()),
         rank: if serious { 2 } else { 6 },
@@ -240,5 +261,56 @@ fn count(amount: usize, one: &str, many: &str) -> String {
     match amount {
         1 => format!("1 {one}"),
         _ => format!("{amount} {many}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn advisory(severity: &str, fixed: Option<&str>) -> Advisory {
+        Advisory {
+            name: "Python".into(),
+            installed: "3.14.11".into(),
+            ids: vec!["CVE-2026-1".into()],
+            severity: Some(severity.into()),
+            fixed: fixed.map(String::from),
+            url: "https://osv.dev/CVE-2026-1".into(),
+        }
+    }
+
+    fn pending(advisories: Vec<Advisory>) -> PendingUpdates {
+        PendingUpdates {
+            advisories,
+            vulnerable_packages: 0,
+            inputs_behind: 0,
+            packages_outdated: 0,
+            skipped: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_minor_advisory_without_a_fix_is_not_suggested() {
+        let items = of_updates(Some(pending(vec![
+            advisory("medium", None),
+            advisory("low", None),
+        ])));
+        assert!(items.is_empty());
+    }
+
+    #[test]
+    fn a_minor_advisory_with_a_fix_is_suggested() {
+        let items = of_updates(Some(pending(vec![advisory("medium", Some("3.14.12"))])));
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].action, "Read the advisory, then update");
+    }
+
+    #[test]
+    fn a_serious_advisory_without_a_fix_stays_and_does_not_say_update() {
+        let items = of_updates(Some(pending(vec![advisory("high", None)])));
+        assert_eq!(items.len(), 1);
+        assert!(items[0].urgent);
+        assert!(!items[0].action.contains("then update"));
+        assert!(items[0].action.contains("no fix is released yet"));
     }
 }
