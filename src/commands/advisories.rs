@@ -4,6 +4,7 @@ mod nvd;
 mod osv;
 
 use std::cmp::Ordering;
+use std::collections::BTreeMap;
 use std::process::Command;
 use std::time::Duration;
 
@@ -40,6 +41,7 @@ pub fn check() -> Result<(Vec<Advisory>, Vec<String>)> {
             }
         }
     }
+    skipped.append(&mut sources.notes);
     if failed > 0 && failed == installed.len() {
         bail!("{}", skipped.join("; "));
     }
@@ -50,6 +52,8 @@ pub fn check() -> Result<(Vec<Advisory>, Vec<String>)> {
 struct Sources {
     node: Option<node::Index>,
     nvd: nvd::Client,
+    python_releases: BTreeMap<String, bool>,
+    notes: Vec<String>,
 }
 
 impl Sources {
@@ -70,11 +74,75 @@ impl Sources {
                 found.extend(osv::query("Go", "toolchain", version)?);
                 Ok(found)
             }
-            Product::Python => osv::query("Bitnami", "python", version),
+            Product::Python => {
+                let findings = osv::query("Bitnami", "python", version)?;
+                Ok(self.keep_released_python(findings))
+            }
             Product::Ruby => osv::query("Bitnami", "ruby", version),
             Product::Java => osv::java(version),
             Product::Rust => self.nvd.findings("rust-lang", "rust", version),
         }
+    }
+}
+
+impl Sources {
+    fn keep_released_python(&mut self, findings: Vec<Finding>) -> Vec<Finding> {
+        let releases = &mut self.python_releases;
+        let notes = &mut self.notes;
+        keep_released(findings, notes, |fix| {
+            if let Some(known) = releases.get(fix) {
+                return Ok(*known);
+            }
+            let released = python_released(fix)?;
+            releases.insert(fix.to_string(), released);
+            Ok(released)
+        })
+    }
+}
+
+fn keep_released(
+    findings: Vec<Finding>,
+    notes: &mut Vec<String>,
+    mut released: impl FnMut(&str) -> Result<bool>,
+) -> Vec<Finding> {
+    findings
+        .into_iter()
+        .map(|mut finding| {
+            if let Some(fix) = finding.fixed.clone() {
+                match released(&fix) {
+                    Ok(true) => {}
+                    Ok(false) => finding.fixed = None,
+                    Err(error) => {
+                        let note = format!("Python {fix} release lookup failed: {error:#}");
+                        if !notes.contains(&note) {
+                            notes.push(note);
+                        }
+                        finding.fixed = None;
+                    }
+                }
+            }
+            finding
+        })
+        .collect()
+}
+
+fn python_released(version: &str) -> Result<bool> {
+    let url = format!("https://www.python.org/ftp/python/{version}/Python-{version}.tar.xz");
+    let mut command = Command::new("curl");
+    command
+        .args(["--disable", "--proto", "=https", "--proto-redir", "=https"])
+        .args(["--head", "--silent", "--show-error", "--location"])
+        .args(["--max-time", "60", "--output", "/dev/null"])
+        .args(["--write-out", "%{http_code}"])
+        .arg(&url);
+    let out = deadline::run(&mut command, CURL_LIMIT)?;
+    if !out.status.success() {
+        bail!("{url}: {}", String::from_utf8_lossy(&out.stderr).trim());
+    }
+    match String::from_utf8_lossy(&out.stdout).trim() {
+        "200" => Ok(true),
+        "404" => Ok(false),
+        other => bail!("{url} answered {other}"),
     }
 }
 
@@ -216,6 +284,45 @@ mod tests {
         assert_eq!(compare_versions("1.2.0-rc1", "1.1.9"), Ordering::Greater);
         assert_eq!(compare_versions("1.22.0-0", "1.22.0"), Ordering::Less);
         assert_eq!(compare_versions("1.22.0-0", "1.21.13"), Ordering::Greater);
+    }
+
+    fn finding(fixed: Option<&str>) -> Finding {
+        Finding {
+            ids: vec!["CVE-1".into()],
+            severity: None,
+            fixed: fixed.map(String::from),
+            url: String::new(),
+        }
+    }
+
+    #[test]
+    fn an_unreleased_fix_is_dropped_and_a_released_one_kept() {
+        let mut notes = Vec::new();
+        let kept = keep_released(
+            vec![
+                finding(Some("3.16.0")),
+                finding(Some("3.15.3")),
+                finding(None),
+            ],
+            &mut notes,
+            |fix| Ok(fix == "3.15.3"),
+        );
+        let fixes: Vec<_> = kept.iter().map(|f| f.fixed.as_deref()).collect();
+        assert_eq!(fixes, [None, Some("3.15.3"), None]);
+        assert!(notes.is_empty());
+    }
+
+    #[test]
+    fn a_failed_release_lookup_is_noted_and_guesses_no_fix() {
+        let mut notes = Vec::new();
+        let kept = keep_released(
+            vec![finding(Some("3.15.3")), finding(Some("3.15.3"))],
+            &mut notes,
+            |_| bail!("timed out"),
+        );
+        assert!(kept.iter().all(|f| f.fixed.is_none()));
+        assert_eq!(notes.len(), 1);
+        assert!(notes[0].contains("3.15.3"));
     }
 
     #[test]
