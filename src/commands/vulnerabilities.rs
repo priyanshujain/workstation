@@ -19,6 +19,7 @@ struct Finding {
     description: std::collections::BTreeMap<String, String>,
 }
 
+const STALE_MARKER: &str = "workstation-stale-nvd:";
 const VULNIX_LIMIT: Duration = Duration::from_secs(30 * 60);
 
 pub fn scan() -> Result<(Vec<Vulnerability>, Vec<String>)> {
@@ -50,8 +51,16 @@ pub fn scan() -> Result<(Vec<Vulnerability>, Vec<String>)> {
     })?;
     Ok((
         findings.into_iter().map(vulnerability).collect(),
-        Vec::new(),
+        stale_notices(&out.stderr),
     ))
+}
+
+fn stale_notices(stderr: &[u8]) -> Vec<String> {
+    String::from_utf8_lossy(stderr)
+        .lines()
+        .filter_map(|line| line.strip_prefix(STALE_MARKER))
+        .map(|notice| notice.trim().to_string())
+        .collect()
 }
 
 fn vulnerability(finding: Finding) -> Vulnerability {
@@ -94,4 +103,25 @@ fn generations() -> Vec<PathBuf> {
 fn store_path(generation: &Path) -> Option<PathBuf> {
     let path = generation.canonicalize().ok()?;
     path.starts_with("/nix/store").then_some(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::stale_notices;
+
+    #[test]
+    fn a_scan_with_cached_data_reports_why() {
+        let stderr = b"noise\nworkstation-stale-nvd: NVD could not be reached (ReadTimeout); scanned with cached data from 2026-12-20 00:42\n";
+        assert_eq!(
+            stale_notices(stderr),
+            vec![
+                "NVD could not be reached (ReadTimeout); scanned with cached data from 2026-12-20 00:42"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_fresh_scan_reports_nothing() {
+        assert!(stale_notices(b"Loading feed\n").is_empty());
+    }
 }
