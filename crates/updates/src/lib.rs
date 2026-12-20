@@ -80,6 +80,8 @@ pub struct Advisory {
     pub ids: Vec<String>,
     pub severity: Option<String>,
     pub fixed: Option<String>,
+    #[serde(default)]
+    pub fix_unknown: bool,
     pub url: String,
 }
 
@@ -134,5 +136,17 @@ fn remove_abandoned_partials(path: &Path) {
         if file.starts_with(&prefix) && file.ends_with(".partial") && abandoned {
             let _ = std::fs::remove_file(entry.path());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Advisory;
+
+    #[test]
+    fn a_report_saved_before_fix_unknown_existed_still_loads() {
+        let old = r#"{"name":"Python","installed":"3.15.2","ids":["CVE-1"],"severity":"medium","fixed":null,"url":"https://osv.dev/CVE-1"}"#;
+        let advisory: Advisory = serde_json::from_str(old).unwrap();
+        assert!(!advisory.fix_unknown);
     }
 }

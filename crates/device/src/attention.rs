@@ -160,7 +160,12 @@ fn is_serious(severity: &str) -> bool {
 }
 
 fn has_action(advisory: &Advisory) -> bool {
-    advisory.fixed.is_some() || is_serious(&severity_of(advisory))
+    advisory.fixed.is_some()
+        || advisory.fix_unknown
+        || !matches!(
+            severity_of(advisory).as_str(),
+            "low" | "medium" | "moderate"
+        )
 }
 
 fn of_advisory(advisory: &Advisory) -> Item {
@@ -180,6 +185,8 @@ fn of_advisory(advisory: &Advisory) -> Item {
         detail: format!("{severity}, {}.", count(advisory.ids.len(), "CVE", "CVEs")),
         action: if advisory.fixed.is_some() {
             "Read the advisory, then update"
+        } else if advisory.fix_unknown {
+            "Read the advisory; a fix could not be confirmed"
         } else {
             "Read the advisory; no fix is released yet"
         },
@@ -275,6 +282,7 @@ mod tests {
             ids: vec!["CVE-2026-1".into()],
             severity: Some(severity.into()),
             fixed: fixed.map(String::from),
+            fix_unknown: false,
             url: "https://osv.dev/CVE-2026-1".into(),
         }
     }
@@ -303,6 +311,22 @@ mod tests {
         let items = of_updates(Some(pending(vec![advisory("medium", Some("3.14.12"))])));
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].action, "Read the advisory, then update");
+    }
+
+    #[test]
+    fn an_unrated_advisory_without_a_fix_stays() {
+        let mut unrated = advisory("", None);
+        unrated.severity = None;
+        assert_eq!(of_updates(Some(pending(vec![unrated]))).len(), 1);
+    }
+
+    #[test]
+    fn an_advisory_whose_fix_is_unknown_stays_and_does_not_claim_none_exists() {
+        let mut unknown = advisory("medium", None);
+        unknown.fix_unknown = true;
+        let items = of_updates(Some(pending(vec![unknown])));
+        assert_eq!(items.len(), 1);
+        assert!(items[0].action.contains("could not be confirmed"));
     }
 
     #[test]
