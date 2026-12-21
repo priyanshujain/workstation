@@ -63,7 +63,7 @@ impl History {
         let Some((_, path)) = self.files(Series::Minutes)?.pop() else {
             return Ok(None);
         };
-        Ok(samples(&path)?.pop())
+        Ok(samples(&path, i64::MIN)?.pop())
     }
 
     pub fn failure(&self) -> Option<Failure> {
@@ -170,9 +170,9 @@ impl History {
         for (date, path) in self.files(series)? {
             if date >= first && date <= last {
                 found.extend(
-                    samples(&path)?
+                    samples(&path, from)?
                         .into_iter()
-                        .filter(|sample| sample.machine.end > from && sample.machine.end <= to),
+                        .filter(|sample| sample.machine.end <= to),
                 );
             }
         }
@@ -253,12 +253,16 @@ fn append_lines(path: &Path, mut lines: Vec<u8>) -> Result<()> {
     Ok(file.write_all(&lines)?)
 }
 
-fn samples(path: &Path) -> Result<Vec<Sample>> {
+fn samples(path: &Path, after: i64) -> Result<Vec<Sample>> {
     let file = File::open(path).with_context(|| format!("failed to open {}", path.display()))?;
     let mut complete = Vec::new();
     let mut apps: Vec<AppRow> = Vec::new();
     for line in BufReader::new(file).split(b'\n') {
-        match serde_json::from_slice(&line?) {
+        let line = line?;
+        if end_of(&line).is_some_and(|end| end <= after) {
+            continue;
+        }
+        match serde_json::from_slice(&line) {
             Ok(Row::App(app)) => {
                 if apps.last().is_some_and(|last| last.end != app.end) {
                     apps.clear();
@@ -278,6 +282,14 @@ fn samples(path: &Path) -> Result<Vec<Sample>> {
         }
     }
     Ok(complete)
+}
+
+fn end_of(line: &[u8]) -> Option<i64> {
+    let start = line.len().min(64);
+    let text = std::str::from_utf8(&line[..start]).ok()?;
+    let digits = text.split_once("\"end\":")?.1;
+    let length = digits.find(|c: char| !c.is_ascii_digit())?;
+    digits[..length].parse().ok()
 }
 
 fn spanning(mut sample: Sample, start: i64, end: i64) -> Sample {
