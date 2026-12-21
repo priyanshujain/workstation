@@ -73,6 +73,10 @@ jobs:
       - name: Build wsctl
         run: cargo build --release --locked --target ${{ matrix.target }} --bin wsctl --bin wsctl-askpass
 
+      - name: Build usage-collector
+        if: runner.os == 'macOS'
+        run: cargo build --release --locked --target ${{ matrix.target }} --package usage --bin usage-collector
+
       - name: Set up Go
         if: matrix.clipsync
         uses: actions/setup-go@v5
@@ -109,7 +113,7 @@ jobs:
         run: |
           set -euo pipefail
           release_dir="target/${{ matrix.target }}/release"
-          binaries=("$release_dir/wsctl" "$release_dir/wsctl-askpass" "$RUNNER_TEMP/clipsync" "$RUNNER_TEMP/docker-proxy")
+          binaries=("$release_dir/wsctl" "$release_dir/wsctl-askpass" "$release_dir/usage-collector" "$RUNNER_TEMP/clipsync" "$RUNNER_TEMP/docker-proxy")
           if [ "${{ matrix.app }}" = "true" ]; then
             binaries+=("$release_dir/bundle/macos/Workstation.app/Contents/MacOS/workstation")
           fi
@@ -144,6 +148,10 @@ jobs:
           release_dir="target/${{ matrix.target }}/release"
           strip "$release_dir/wsctl" "$release_dir/wsctl-askpass" || true
           package wsctl "$release_dir/wsctl" "$release_dir/wsctl-askpass"
+          if [ "${{ runner.os }}" = "macOS" ]; then
+            strip "$release_dir/usage-collector" || true
+            package usage-collector "$release_dir/usage-collector"
+          fi
           if [ "${{ matrix.clipsync }}" = "true" ]; then
             package clipsync "$RUNNER_TEMP/clipsync"
             package docker-proxy "$RUNNER_TEMP/docker-proxy"
@@ -246,14 +254,15 @@ jobs:
               target="${file#dist/$1-$VERSION-}"
               target="${target%.tar.gz.sha256}"
               jq -n --arg target "$target" --arg hash "$(sri "$file")" '{($target): $hash}'
-            done | jq -s 'add'
+            done | jq -s 'add // {}'
           }
           for attempt in 1 2 3 4 5; do
             git fetch origin main
             git reset --hard origin/main
             jq -n --arg version "$VERSION" --argjson wsctl "$(entries wsctl)" --argjson clipsync "$(entries clipsync)" \
               --argjson dockerProxy "$(entries docker-proxy)" --argjson app "$(entries workstation-app)" \
-              '{version: $version, wsctl: $wsctl, clipsync: $clipsync, "docker-proxy": $dockerProxy, "workstation-app": $app}' > nix/release.json
+              --argjson usage "$(entries usage-collector)" \
+              '{version: $version, wsctl: $wsctl, clipsync: $clipsync, "docker-proxy": $dockerProxy, "workstation-app": $app, "usage-collector": $usage}' > nix/release.json
             if git diff --quiet nix/release.json; then
               exit 0
             fi
