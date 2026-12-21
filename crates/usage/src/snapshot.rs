@@ -12,7 +12,7 @@ pub struct Snapshot {
     pub machine: Machine,
     pub groups: BTreeMap<u64, Group>,
     pub processes: BTreeMap<u32, Process>,
-    pub network: Option<BTreeMap<u32, Transfer>>,
+    pub sockets: Option<BTreeMap<u64, Socket>>,
     pub gpu_clients: BTreeMap<u64, GpuClient>,
 }
 
@@ -61,6 +61,7 @@ pub struct Process {
     pub parent: u32,
     pub process_group: u32,
     pub group: u64,
+    pub command: String,
     pub program: Program,
     pub tool: Option<String>,
     pub counters: Counters,
@@ -74,6 +75,12 @@ pub struct Program {
     pub name: String,
     pub bundle: Option<String>,
     pub component: bool,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct Socket {
+    pub pid: u32,
+    pub bytes: Transfer,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
@@ -103,13 +110,6 @@ impl Counters {
 }
 
 impl Transfer {
-    pub fn grown_since(&self, earlier: &Transfer) -> Transfer {
-        Transfer {
-            received: self.received.saturating_sub(earlier.received),
-            sent: self.sent.saturating_sub(earlier.sent),
-        }
-    }
-
     pub fn since(&self, earlier: Option<&Transfer>) -> Transfer {
         let after_reset = |now: u64, before: u64| now.checked_sub(before).unwrap_or(now);
         let earlier = earlier.copied().unwrap_or_default();

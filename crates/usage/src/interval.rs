@@ -7,7 +7,7 @@ use crate::snapshot::{Counters, Group, Process, Snapshot, Transfer};
 
 const IDLE_AFTER_SECONDS: u64 = 300;
 const INIT: u32 = 1;
-const SMALL_CPU_US: i64 = 20_000;
+const SMALL_CPU_US: i64 = 50_000;
 const SMALL_GPU_US: i64 = 10_000;
 const SMALL_BYTES: i64 = 256 * 1024;
 const SMALL_MEMORY: i64 = 100 * 1024 * 1024;
@@ -100,7 +100,7 @@ pub fn between(earlier: &Snapshot, now: &Snapshot) -> Result<Sample> {
             unmeasured.push(Unmeasured::EnergyTotal);
         }
     }
-    if earlier.network.is_none() || now.network.is_none() {
+    if earlier.sockets.is_none() || now.sockets.is_none() {
         unmeasured.push(Unmeasured::Network);
     }
     if now.input_idle_seconds.is_none() {
@@ -254,16 +254,15 @@ fn measured_tools(earlier: &Snapshot, now: &Snapshot) -> BTreeMap<u64, BTreeMap<
         by_process.insert(pid, used);
     }
 
-    if let (Some(before), Some(network)) = (&earlier.network, &now.network) {
-        for (pid, transfer) in network {
-            let Some(used) = by_process.get_mut(pid) else {
-                continue;
-            };
-            let same = same_process(earlier, *pid, &now.processes[pid]).is_some();
-            used.network = match before.get(pid) {
-                Some(before) if same => transfer.grown_since(before),
-                _ => *transfer,
-            };
+    if let (Some(before), Some(sockets)) = (&earlier.sockets, &now.sockets) {
+        for (generation, socket) in sockets {
+            if let Some(used) = by_process.get_mut(&socket.pid) {
+                let moved = socket
+                    .bytes
+                    .since(before.get(generation).map(|earlier| &earlier.bytes));
+                used.network.received += moved.received;
+                used.network.sent += moved.sent;
+            }
         }
     }
     for (id, client) in &now.gpu_clients {
@@ -616,26 +615,21 @@ mod tests {
     }
 
     #[test]
-    fn network_counts_growth_and_a_reused_pid_counts_from_zero() {
-        let bytes = |received| Transfer { received, sent: 0 };
+    fn a_socket_counts_only_what_it_moved_since_the_last_sample() {
+        let socket = |received| crate::snapshot::Socket {
+            pid: 10,
+            bytes: Transfer { received, sent: 0 },
+        };
         let mut before = at(100, 50);
         run(&mut before, 10, 5, "curl", 90, 1, 0);
-        run(&mut before, 11, 5, "ssh", 90, 1, 0);
-        before.network = Some([(10, bytes(9_000)), (11, bytes(500))].into());
+        before.sockets = Some([(1, socket(9_000_000)), (2, socket(500))].into());
         let mut after = at(160, 60);
-        run(&mut after, 10, 5, "curl", 130, 2, 0);
-        run(&mut after, 11, 5, "ssh", 90, 1, 0);
-        after.network = Some([(10, bytes(4_000_000)), (11, bytes(700_000))].into());
+        run(&mut after, 10, 5, "curl", 90, 2, 0);
+        after.sockets = Some([(2, socket(700)), (3, socket(4_000_000))].into());
 
         let sample = between(&before, &after).unwrap();
-        let received = |tool: &str| {
-            let row = sample
-                .apps
-                .iter()
-                .find(|row| row.tool.as_deref() == Some(tool));
-            row.map_or(0, |row| row.used.network_in)
-        };
-        assert_eq!((received("curl"), received("ssh")), (4_000_000, 699_500));
+        let received: i64 = sample.apps.iter().map(|row| row.used.network_in).sum();
+        assert_eq!(received, 4_000_200);
     }
 
     #[test]
