@@ -16,6 +16,7 @@ members = [
     "crates/share-protocol",
     "crates/share-engine",
     "crates/share-relay",
+    "crates/usage",
     "src-tauri",
 ]
 
@@ -59,6 +60,7 @@ tabs = { path = "crates/tabs" }
 share-protocol = { path = "crates/share-protocol" }
 share-engine = { path = "crates/share-engine" }
 share-relay = { path = "crates/share-relay" }
+usage = { path = "crates/usage" }
 
 [package]
 name = "wsctl"
