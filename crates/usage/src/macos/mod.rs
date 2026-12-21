@@ -19,13 +19,13 @@ unsafe extern "C" {
     fn mach_timebase_info(timebase: *mut Timebase) -> std::ffi::c_int;
 }
 
-pub fn snapshot() -> Result<Snapshot> {
+pub fn snapshot(known: Option<&Snapshot>) -> Result<Snapshot> {
     let clock = machine::clock()?;
-    let network = network::by_process()
+    let sockets = network::sockets()
         .inspect_err(|error| eprintln!("usage-collector: no network use per app: {error:#}"))
         .ok();
     let interfaces = machine::interfaces()?;
-    let processes = processes::processes()?;
+    let processes = processes::processes(known)?;
     let gpu_clients = registry::gpu_clients();
     let groups = coalitions::coalitions()?;
     let machine = machine::machine(interfaces)?;
@@ -38,7 +38,7 @@ pub fn snapshot() -> Result<Snapshot> {
         machine,
         groups,
         processes,
-        network,
+        sockets,
         gpu_clients,
     })
 }

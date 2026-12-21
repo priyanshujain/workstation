@@ -17,7 +17,8 @@ pub fn collect(directory: &Path) -> Result<()> {
         return Ok(());
     };
     let previous = state::load(&history.state_path());
-    let mut now = read_snapshot().context("cannot read the usage counters")?;
+    let mut now = read_snapshot(previous.as_ref().map(|state| &state.snapshot))
+        .context("cannot read the usage counters")?;
     let previous = previous.filter(|state| continues(&state.snapshot, &now));
     attribute(&mut now, previous.as_ref().map(|state| &state.snapshot));
 
@@ -63,12 +64,12 @@ fn jumped(state: &State, now: &Snapshot) -> bool {
 }
 
 #[cfg(target_os = "macos")]
-fn read_snapshot() -> Result<Snapshot> {
-    crate::macos::snapshot()
+fn read_snapshot(known: Option<&Snapshot>) -> Result<Snapshot> {
+    crate::macos::snapshot(known)
 }
 
 #[cfg(not(target_os = "macos"))]
-fn read_snapshot() -> Result<Snapshot> {
+fn read_snapshot(_known: Option<&Snapshot>) -> Result<Snapshot> {
     anyhow::bail!("usage collection does not support this operating system yet")
 }
 

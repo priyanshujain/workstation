@@ -5,7 +5,7 @@ use std::path::{Component, Path};
 use anyhow::{Result, ensure};
 
 use super::ticks_to_ns;
-use crate::snapshot::{Counters, Process, Program};
+use crate::snapshot::{Counters, Process, Program, Snapshot};
 
 const SHORT_INFO: c_int = 13;
 const COALITION_INFO: c_int = 20;
@@ -72,7 +72,7 @@ struct Rusage {
     rest: [u64; 15],
 }
 
-pub fn processes() -> Result<BTreeMap<u32, Process>> {
+pub fn processes(known: Option<&Snapshot>) -> Result<BTreeMap<u32, Process>> {
     let mut pids = vec![0 as c_int; MOST_PROCESSES];
     let size = std::mem::size_of_val(pids.as_slice()) as c_int;
     // SAFETY: the buffer is valid for `size` bytes.
@@ -85,23 +85,35 @@ pub fn processes() -> Result<BTreeMap<u32, Process>> {
     pids.truncate(count as usize);
     Ok(pids
         .into_iter()
-        .filter_map(|pid| Some((pid as u32, process(pid)?)))
+        .filter_map(|pid| {
+            let earlier = known.and_then(|snapshot| snapshot.processes.get(&(pid as u32)));
+            Some((pid as u32, process(pid, earlier)?))
+        })
         .collect())
 }
 
-fn process(pid: c_int) -> Option<Process> {
+fn process(pid: c_int, earlier: Option<&Process>) -> Option<Process> {
     let short: ShortInfo = info(pid, SHORT_INFO)?;
     let coalition: CoalitionInfo = info(pid, COALITION_INFO)?;
     let used = rusage(pid)?;
+    let started_ns = ticks_to_ns(used.started);
+    let command = short.command();
+    let unchanged =
+        earlier.filter(|earlier| earlier.started_ns == started_ns && earlier.command == command);
+    let program = match unchanged {
+        Some(earlier) => earlier.program.clone(),
+        None => program(pid).unwrap_or_else(|| Program {
+            name: command.clone(),
+            ..Program::default()
+        }),
+    };
     Some(Process {
-        started_ns: ticks_to_ns(used.started),
+        started_ns,
         parent: short.parent,
         process_group: short.process_group,
         group: coalition.resource,
-        program: program(pid).unwrap_or_else(|| Program {
-            name: short.command(),
-            ..Program::default()
-        }),
+        command,
+        program,
         tool: None,
         counters: Counters {
             cpu_ns: ticks_to_ns(used.user_time + used.system_time),
@@ -214,7 +226,7 @@ mod tests {
 
     #[test]
     fn this_process_reads_back_with_the_layout_this_macos_uses() {
-        let own = process(std::process::id() as c_int).unwrap();
+        let own = process(std::process::id() as c_int, None).unwrap();
         assert!(own.counters.cpu_performance_ns <= own.counters.cpu_ns);
         assert!(own.memory > 0 && own.memory <= own.memory_peak);
         assert!(own.group > 0 && own.started_ns > 0);
