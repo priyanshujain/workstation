@@ -9,9 +9,11 @@ use time::macros::format_description;
 use time::{Date, Duration, OffsetDateTime};
 
 use crate::combine::combine;
+use crate::interval::fold_small;
 use crate::row::{AppRow, Row, Sample};
 
 const HOUR: i64 = 3600;
+const MINUTES_IN_HOUR: i64 = 60;
 const MINUTES_KEPT: Duration = Duration::days(2);
 const HOURS_KEPT: Duration = Duration::days(90);
 
@@ -298,6 +300,7 @@ fn spanning(mut sample: Sample, start: i64, end: i64) -> Sample {
     for app in &mut sample.apps {
         app.end = end;
     }
+    sample.apps = fold_small(sample.apps, end, MINUTES_IN_HOUR);
     sample
 }
 
@@ -324,6 +327,7 @@ mod tests {
             apps: vec![AppRow {
                 end,
                 app: "Editor".into(),
+                part: crate::row::Part::Small,
                 used: Amounts {
                     cpu_us,
                     ..Amounts::default()
@@ -381,6 +385,7 @@ mod tests {
             })
             .collect();
         assert_eq!(summary, [(true, 3, 100, 3), (false, 3, 100, 2)]);
+        assert!(hours.iter().all(|hour| hour.apps.len() == 1));
         assert_eq!(hours[1].machine.awake_seconds, 120.0);
     }
 

@@ -74,7 +74,7 @@ pub fn between(earlier: &Snapshot, now: &Snapshot) -> Result<Sample> {
     let machine = now.machine.counters.since(&earlier.machine.counters);
     check_against_machine(groups_cpu_ns, machine.cpu_ns)?;
 
-    let apps = fold_small(rows.into_values().collect(), end);
+    let apps = fold_small(rows.into_values().collect(), end, 1);
     let mut attributed = Amounts::default();
     let mut attributed_memory = 0;
     for app in &apps {
@@ -385,8 +385,9 @@ fn check_against_machine(groups_ns: u64, machine_ns: u64) -> Result<()> {
     Ok(())
 }
 
-fn fold_small(rows: Vec<AppRow>, end: i64) -> Vec<AppRow> {
-    let (small, mut kept): (Vec<_>, Vec<_>) = rows.into_iter().partition(is_small);
+pub(crate) fn fold_small(rows: Vec<AppRow>, end: i64, minutes: i64) -> Vec<AppRow> {
+    let (small, mut kept): (Vec<_>, Vec<_>) =
+        rows.into_iter().partition(|row| is_small(row, minutes));
     let mut folded = AppRow {
         end,
         app: "Small processes".into(),
@@ -402,13 +403,14 @@ fn fold_small(rows: Vec<AppRow>, end: i64) -> Vec<AppRow> {
     kept
 }
 
-fn is_small(row: &AppRow) -> bool {
+fn is_small(row: &AppRow, minutes: i64) -> bool {
     let used = &row.used;
-    used.cpu_us < SMALL_CPU_US
-        && used.gpu_us < SMALL_GPU_US
-        && used.disk_read + used.disk_written < SMALL_BYTES
-        && used.network_in + used.network_out < SMALL_BYTES
-        && row.memory < SMALL_MEMORY
+    row.part == Part::Small
+        || (used.cpu_us < SMALL_CPU_US * minutes
+            && used.gpu_us < SMALL_GPU_US * minutes
+            && used.disk_read + used.disk_written < SMALL_BYTES * minutes
+            && used.network_in + used.network_out < SMALL_BYTES * minutes
+            && row.memory < SMALL_MEMORY)
 }
 
 fn moved<K: Ord>(earlier: &BTreeMap<K, Transfer>, now: &BTreeMap<K, Transfer>) -> Transfer {
