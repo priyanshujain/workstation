@@ -19,7 +19,7 @@
 - The Mac reaches the Linux machine, never the reverse. Never build anything that needs Linux to connect to the Mac.
   PJ grants that access for a short time when needed.
 - Run `wsctl apply` from your own shell. It opens its own password popup. Never open a Rex pane, tab or terminal for it.
-- Get a Fable agent to review all development work before you call it done. During long work, get one every 2 hours too.
+- Get an Opus 5.6 agent at low effort to review all development work before you call it done. During long work, get one every 2 hours too.
 - All work is reproducible and program-driven: the result comes from committed code, Nix configuration or CI that can
   run again on a fresh machine. This includes credentials, CI secrets, signing, permissions and cleanup.
 - Never do a one-time manual step or leave hand-made state, unless I explicitly ask for a one-time step.
