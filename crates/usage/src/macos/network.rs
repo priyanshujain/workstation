@@ -1,101 +1,179 @@
 use std::collections::BTreeMap;
-use std::process::{Command, Stdio};
+use std::ffi::{CStr, c_int, c_void};
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::sync::mpsc::{Receiver, channel};
+use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
+use block2::{Block, RcBlock};
 
 use crate::snapshot::{Socket, Transfer};
 
-const COLUMNS_AFTER_PROCESS: usize = 8;
-const GENERATION_FROM_END: usize = 6;
-const EXPECTED_END: [&str; 13] = [
-    "rxbytes",
-    "txbytes",
-    "rhiwat",
-    "shiwat",
-    "process:pid",
-    "state",
-    "options",
-    "gencnt",
-    "flags",
-    "flags1",
-    "usecnt",
-    "rtncnt",
-    "fltrs",
-];
-const LOOPBACK: [&str; 3] = ["127.", "::1.", "localhost."];
+type Reference = *const c_void;
+type Create = unsafe extern "C" fn(
+    Reference,
+    *mut c_void,
+    &Block<dyn Fn(*mut c_void, *mut c_void)>,
+) -> *mut c_void;
+type AddAll = unsafe extern "C" fn(*mut c_void) -> c_int;
+type Query = unsafe extern "C" fn(*mut c_void, &Block<dyn Fn()>);
+type Describe = unsafe extern "C" fn(*mut c_void, &Block<dyn Fn(Reference)>);
+
+const FRAMEWORK: &CStr =
+    c"/System/Library/PrivateFrameworks/NetworkStatistics.framework/NetworkStatistics";
+const SIGNED_64_BIT: isize = 4;
+const LONGEST_ANSWER: Duration = Duration::from_secs(5);
+
+unsafe extern "C" {
+    fn dispatch_queue_create(label: *const i8, attributes: Reference) -> *mut c_void;
+}
+
+#[link(name = "CoreFoundation", kind = "framework")]
+unsafe extern "C" {
+    fn CFDictionaryGetValue(dictionary: Reference, key: Reference) -> Reference;
+    fn CFNumberGetValue(number: Reference, kind: isize, value: *mut c_void) -> bool;
+    fn CFHash(value: Reference) -> usize;
+}
+
+#[derive(Clone, Copy)]
+struct Keys {
+    pid: Reference,
+    started: Reference,
+    provider: Reference,
+    received: [Reference; 3],
+    sent: [Reference; 3],
+}
 
 pub fn sockets() -> Result<BTreeMap<u64, Socket>> {
-    let output = Command::new("/usr/sbin/netstat")
-        .arg("-anvb")
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .context("cannot start netstat")?;
+    // SAFETY: the path is a valid C string and the framework stays loaded.
+    let framework = unsafe { libc::dlopen(FRAMEWORK.as_ptr(), libc::RTLD_LAZY) };
     ensure!(
-        output.status.success(),
-        "netstat failed with {}",
-        output.status
+        !framework.is_null(),
+        "this macOS version has no NetworkStatistics"
     );
-    parse(&String::from_utf8_lossy(&output.stdout))
-}
-
-fn parse(text: &str) -> Result<BTreeMap<u64, Socket>> {
-    ensure!(
-        text.lines().any(|header| {
-            let columns: Vec<&str> = header.split_whitespace().collect();
-            columns.first() == Some(&"Proto") && columns.ends_with(&EXPECTED_END)
-        }),
-        "netstat printed columns this version does not know"
-    );
-    Ok(text
-        .lines()
-        .filter(|line| line.starts_with("tcp") || line.starts_with("udp"))
-        .filter_map(socket)
-        .collect())
-}
-
-fn socket(line: &str) -> Option<(u64, Socket)> {
-    let columns: Vec<&str> = line.split_whitespace().collect();
-    let bytes_at = if columns.first()?.starts_with("tcp") {
-        6
-    } else {
-        5
+    let find = |name: &CStr| symbol(framework, name);
+    // SAFETY: a key is an exported CFString constant.
+    let key = |name: &CStr| Ok::<_, anyhow::Error>(unsafe { *find(name)?.cast::<Reference>() });
+    let keys = Keys {
+        pid: key(c"kNStatSrcKeyPID")?,
+        started: key(c"kNStatSrcKeyStartAbsoluteTime")?,
+        provider: key(c"kNStatSrcKeyProvider")?,
+        received: [
+            key(c"kNStatSrcKeyRxWiFiBytes")?,
+            key(c"kNStatSrcKeyRxWiredBytes")?,
+            key(c"kNStatSrcKeyRxCellularBytes")?,
+        ],
+        sent: [
+            key(c"kNStatSrcKeyTxWiFiBytes")?,
+            key(c"kNStatSrcKeyTxWiredBytes")?,
+            key(c"kNStatSrcKeyTxCellularBytes")?,
+        ],
     };
-    let process_end = columns.len().checked_sub(COLUMNS_AFTER_PROCESS)?;
-    let process = columns.get(bytes_at + 4..process_end)?.join(" ");
-    let pid = process.rsplit_once(':')?.1.parse().ok()?;
-    let generation = columns[columns.len() - GENERATION_FROM_END];
-    let local_only = columns[3..5]
-        .iter()
-        .any(|address| LOOPBACK.iter().any(|prefix| address.starts_with(prefix)));
-    if local_only {
-        return None;
-    }
-    let socket = Socket {
-        pid,
-        bytes: Transfer {
-            received: columns.get(bytes_at)?.parse().ok()?,
-            sent: columns.get(bytes_at + 1)?.parse().ok()?,
-        },
+    // SAFETY: the signatures match the functions nettop calls in this framework.
+    let (create, add_tcp, add_udp, count, describe_all, describe) = unsafe {
+        (
+            std::mem::transmute::<*mut c_void, Create>(find(c"NStatManagerCreate")?),
+            std::mem::transmute::<*mut c_void, AddAll>(find(c"NStatManagerAddAllTCP")?),
+            std::mem::transmute::<*mut c_void, AddAll>(find(c"NStatManagerAddAllUDP")?),
+            std::mem::transmute::<*mut c_void, Query>(find(c"NStatManagerQueryAllSources")?),
+            std::mem::transmute::<*mut c_void, Query>(find(
+                c"NStatManagerQueryAllSourcesDescriptions",
+            )?),
+            std::mem::transmute::<*mut c_void, Describe>(find(c"NStatSourceSetDescriptionBlock")?),
+        )
     };
-    Some((u64::from_str_radix(generation, 16).ok()?, socket))
-}
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    const HEADER: &str = "Active Internet connections (including servers)\nProto Recv-Q Send-Q  Local Address          Foreign Address        (state)          rxbytes      txbytes  rhiwat  shiwat          process:pid    state  options           gencnt    flags   flags1 usecnt rtncnt fltrs\n";
-
-    #[test]
-    fn each_socket_keeps_its_bytes_pid_and_generation() {
-        let text = format!(
-            "{HEADER}kctl 0 0 1 2 com.apple.x\ntcp4 0 0 10.0.0.2.5000 1.2.3.4.443 ESTABLISHED 900 80 131072 131072 Brave Browser He:42 00102 00000008 00000000000000ff 00080083 04000900 2 0 000000\nudp4 0 0 *.5353 *.* 258 99 786896 9216 adb:7 00100 00000204 0000000000000010 00000001 04000800 1 0 000002\ntcp4 0 0 127.0.0.1.80 127.0.0.1.5001 ESTABLISHED 5 5 1 1 web:9 00102 00000008 0000000000000011 00080083 04000900 2 0 000000\n"
+    let (found, described) = channel();
+    let on_description = RcBlock::new(move |description: Reference| {
+        let _ = found.send(keys.read(description));
+    });
+    let on_source = RcBlock::new(move |source: *mut c_void, _: *mut c_void| {
+        // SAFETY: the framework passes a live source and copies the block.
+        unsafe { describe(source, &on_description) };
+    });
+    let (finished, answers) = channel();
+    let on_finish = RcBlock::new(move || {
+        let _ = finished.send(());
+    });
+    // SAFETY: the manager and its queue live until the process exits, as do the copied blocks.
+    unsafe {
+        let queue = dispatch_queue_create(c"usage.network".as_ptr(), std::ptr::null());
+        let manager = create(std::ptr::null(), queue, &on_source);
+        ensure!(!manager.is_null(), "NetworkStatistics refused a manager");
+        ensure!(
+            add_tcp(manager) != 0 && add_udp(manager) != 0,
+            "NetworkStatistics refused to list the sockets"
         );
-        let found = parse(&text).unwrap();
-        assert_eq!(found.len(), 2);
-        assert_eq!((found[&255].pid, found[&255].bytes.received), (42, 900));
-        assert_eq!((found[&16].pid, found[&16].bytes.sent), (7, 99));
-        assert!(parse("Active\nProto Recv-Q\n").is_err());
+        count(manager, &on_finish);
+        wait(&answers)?;
+        describe_all(manager, &on_finish);
+        wait(&answers)?;
     }
+
+    let mut sockets: BTreeMap<u64, Socket> = BTreeMap::new();
+    for description in described.try_iter() {
+        let (id, socket) = description.context("NetworkStatistics left out an expected value")?;
+        let known = sockets.entry(id).or_insert(Socket {
+            pid: socket.pid,
+            ..Socket::default()
+        });
+        known.bytes.received += socket.bytes.received;
+        known.bytes.sent += socket.bytes.sent;
+    }
+    ensure!(!sockets.is_empty(), "NetworkStatistics listed no sockets");
+    Ok(sockets)
+}
+
+fn wait(answers: &Receiver<()>) -> Result<()> {
+    answers
+        .recv_timeout(LONGEST_ANSWER)
+        .context("NetworkStatistics did not answer in time")
+}
+
+impl Keys {
+    fn read(&self, description: Reference) -> Option<(u64, Socket)> {
+        let total = |keys: &[Reference; 3]| -> Option<u64> {
+            keys.iter().map(|key| number(description, *key)).sum()
+        };
+        let pid = number(description, self.pid)?;
+        let mut id = DefaultHasher::new();
+        // SAFETY: the dictionary is alive during the callback and the value is checked for null.
+        let provider = unsafe {
+            let provider = CFDictionaryGetValue(description, self.provider);
+            (!provider.is_null()).then(|| CFHash(provider))?
+        };
+        (pid, provider, number(description, self.started)?).hash(&mut id);
+        let bytes = Transfer {
+            received: total(&self.received)?,
+            sent: total(&self.sent)?,
+        };
+        Some((
+            id.finish(),
+            Socket {
+                pid: pid.try_into().ok()?,
+                bytes,
+            },
+        ))
+    }
+}
+
+fn number(dictionary: Reference, key: Reference) -> Option<u64> {
+    let mut value = 0i64;
+    // SAFETY: the dictionary is alive during the callback and the value is checked for null.
+    let read = unsafe {
+        let number = CFDictionaryGetValue(dictionary, key);
+        !number.is_null() && CFNumberGetValue(number, SIGNED_64_BIT, (&raw mut value).cast())
+    };
+    read.then_some(value as u64)
+}
+
+fn symbol(framework: *mut c_void, name: &CStr) -> Result<*mut c_void> {
+    // SAFETY: the framework is loaded and `name` is a valid C string.
+    let address = unsafe { libc::dlsym(framework, name.as_ptr()) };
+    ensure!(
+        !address.is_null(),
+        "NetworkStatistics has no {}",
+        name.to_string_lossy()
+    );
+    Ok(address)
 }
