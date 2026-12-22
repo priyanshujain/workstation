@@ -5,9 +5,8 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 
-use crate::combine::rate;
 use crate::history::History;
-use crate::report::{AppUse, Kind, Report, level, report};
+use crate::report::{AppUse, Kind, Report, mean_level, report};
 use crate::row::Sample;
 
 const BEFORE_SECONDS: i64 = 600;
@@ -189,7 +188,7 @@ fn peaks(samples: &[Sample], measured: &Report) -> Peaks {
     let top = |kind: Kind| {
         samples
             .iter()
-            .map(|s| level(&rate(&s.machine), s, kind))
+            .map(|s| mean_level(s, kind))
             .fold(0.0, f64::max)
     };
     let memory = measured.memory.used_peak;

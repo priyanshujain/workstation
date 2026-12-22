@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::combine::rate;
 use crate::history::History;
-use crate::row::{Amounts, AppRow, Busiest, Capacity, Part, Sample, Unmeasured};
+use crate::row::{Amounts, AppRow, Capacity, Part, Sample, Unmeasured};
 
 const HOUR: i64 = 3600;
 const DAY: i64 = 24 * HOUR;
@@ -212,12 +212,12 @@ fn resource(kind: Kind, all: &[&Sample], capacity: Capacity) -> Resource {
     Resource {
         kind,
         capacity,
-        average: average(&measured, |s| level(&rate(&s.machine), s, kind)),
+        average: average(&measured, |s| mean_level(s, kind)),
         busy,
         left: capacity
             .zip(busy)
             .map(|(capacity, busy)| (capacity - busy).max(0.0)),
-        idle: average(&idle, |s| level(&rate(&s.machine), s, kind)),
+        idle: average(&idle, |s| mean_level(s, kind)),
         unattributed: average(&whole, |s| unattributed(s, kind)),
         total: (kind != Kind::Memory && !measured.is_empty())
             .then(|| measured.iter().map(|s| amount(&s.machine.used, kind)).sum()),
@@ -227,30 +227,11 @@ fn resource(kind: Kind, all: &[&Sample], capacity: Capacity) -> Resource {
     }
 }
 
-pub(crate) fn level(rates: &Busiest, sample: &Sample, kind: Kind) -> f64 {
+pub(crate) fn mean_level(sample: &Sample, kind: Kind) -> f64 {
+    let machine = &sample.machine;
     match kind {
-        Kind::Cpu => rates.cpu_cores,
-        Kind::Memory => sample.machine.memory.used as f64,
-        Kind::Gpu => rates.gpu_share,
-        Kind::Disk => per_second(
-            amount(&sample.machine.used, kind),
-            sample,
-            rates.disk_per_second,
-        ),
-        Kind::Network => per_second(
-            amount(&sample.machine.used, kind),
-            sample,
-            rates.network_per_second,
-        ),
-        Kind::Energy => rates.watts,
-    }
-}
-
-fn per_second(total: f64, sample: &Sample, otherwise: i64) -> f64 {
-    if sample.machine.awake_seconds > 0.0 {
-        total / sample.machine.awake_seconds
-    } else {
-        otherwise as f64
+        Kind::Memory => machine.memory.used as f64,
+        _ => divided(amount(&machine.used, kind), machine.awake_seconds),
     }
 }
 
@@ -269,10 +250,7 @@ fn unattributed(sample: &Sample, kind: Kind) -> f64 {
     let machine = &sample.machine;
     match kind {
         Kind::Memory => machine.memory.unattributed as f64,
-        _ if machine.awake_seconds > 0.0 => {
-            amount(&machine.unattributed, kind) / machine.awake_seconds
-        }
-        _ => 0.0,
+        _ => divided(amount(&machine.unattributed, kind), machine.awake_seconds),
     }
 }
 
@@ -437,7 +415,7 @@ pub(crate) fn divided(amount: f64, whole: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::row::MachineRow;
+    use crate::row::{Busiest, MachineRow};
 
     fn minute(cpu_seconds: i64, idle: bool, unmeasured: Vec<Unmeasured>) -> Sample {
         Sample {
@@ -473,6 +451,18 @@ mod tests {
         let report = report(&samples).unwrap();
         assert_eq!(of(&report, Kind::Cpu).busy, Some(1.0));
         assert_eq!(of(&report, Kind::Cpu).left, Some(7.0));
+    }
+
+    #[test]
+    fn an_hour_row_averages_its_use_and_not_its_busiest_minute() {
+        let mut hour = minute(60, false, Vec::new());
+        hour.machine.busiest = Some(Busiest {
+            cpu_cores: 6.0,
+            ..Busiest::default()
+        });
+        let report = report(&[hour]).unwrap();
+        assert_eq!(of(&report, Kind::Cpu).average, Some(1.0));
+        assert_eq!(of(&report, Kind::Cpu).busy, Some(6.0));
     }
 
     #[test]
