@@ -6088,6 +6088,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "updates",
+ "usage",
  "worker",
  "wsctl-core",
 ]

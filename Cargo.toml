@@ -86,6 +86,7 @@ worker.workspace = true
 updates.workspace = true
 backup.workspace = true
 device.workspace = true
+usage.workspace = true
 tabs.workspace = true
 disk.workspace = true
 display.workspace = true
