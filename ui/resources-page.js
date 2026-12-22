@@ -176,21 +176,22 @@ function idleUse(report, kind) {
   ]
 }
 
-const signed = (value, text) => (value === null ? '' : ` (${value > 0 ? '+' : ''}${text(value)})`)
+const signed = (value, text, least) => (value === null || Math.abs(value) < least ? '' : ` (${value > 0 ? '+' : ''}${text(value)})`)
 
 function recordedRow(app) {
   const used = app.used
   const figures = [
-    `${cores(used.cpuCores)}${signed(app.cpuCoresChange, number)}`,
-    `peak ${memory(used.memoryPeak)}${signed(app.memoryChange, memory)}`,
+    `${cores(used.cpuCores)}${signed(app.cpuCoresChange, number, 0.005)}`,
+    `peak ${memory(used.memoryPeak)}${signed(app.memoryChange, memory, 1024 ** 2)}`,
   ]
-  if (used.gpuSeconds > 0) figures.push(`GPU ${percent(used.gpuShare)}`)
+  if (used.gpuShare >= 0.001) figures.push(`GPU ${percent(used.gpuShare)}`)
   return row(labelOf(used), undefined, figures.join(', '))
 }
 
 function recordedApps(report) {
   const largest = (value) => [...report.apps].sort((a, b) => value(b.used) - value(a.used)).slice(0, TOP_APPS / 2)
-  return [...new Set([...largest((used) => used.memoryPeak), ...largest((used) => used.cpuCores), ...largest((used) => used.gpuSeconds).filter((app) => app.used.gpuSeconds > 0)])]
+  const chosen = new Set([...largest((used) => used.memoryPeak), ...largest((used) => used.cpuCores), ...largest((used) => used.gpuSeconds).filter((app) => app.used.gpuSeconds > 0)])
+  return [...chosen].sort((a, b) => b.used.cpuCores - a.used.cpuCores)
 }
 
 function recordingDetail(report) {
