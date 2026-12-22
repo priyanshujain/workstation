@@ -94,6 +94,25 @@ pub enum TasksCommand {
     Run { name: String },
 }
 
+#[derive(Clone, Copy, ValueEnum)]
+pub enum ResourcePeriod {
+    Hour,
+    Day,
+    Week,
+    Month,
+    Quarter,
+}
+
+#[derive(Subcommand)]
+pub enum ResourcesCommand {
+    /// Start a named recording, such as one run of a local model
+    Start { name: String },
+    /// Stop the running recording
+    Stop,
+    /// List recordings, or show what one of them used
+    Recordings { name: Option<String> },
+}
+
 #[derive(Subcommand)]
 pub enum Commands {
     /// Switch to the locked configuration: platform, distro packages, home-manager
@@ -185,6 +204,16 @@ pub enum Commands {
     Backup {
         #[command(subcommand)]
         sub: Option<BackupCommand>,
+    },
+
+    /// What apps use of the CPU, memory, GPU, disk, network and energy, and what is left
+    Resources {
+        #[command(subcommand)]
+        sub: Option<ResourcesCommand>,
+
+        /// How far back the report looks
+        #[arg(long, value_enum, default_value = "day")]
+        period: ResourcePeriod,
     },
 
     /// Background tasks Workstation runs, and how each last went

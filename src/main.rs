@@ -8,8 +8,8 @@ use tracing_subscriber::EnvFilter;
 use std::io::IsTerminal;
 
 use cli::{
-    AgentsCommand, BackupCommand, Cli, Commands, DiskCommand, SelfCommand, ShareCommand, ShareMode,
-    TabsCommand, TasksCommand, UpdatesCommand,
+    AgentsCommand, BackupCommand, Cli, Commands, DiskCommand, ResourcePeriod, ResourcesCommand,
+    SelfCommand, ShareCommand, ShareMode, TabsCommand, TasksCommand, UpdatesCommand,
 };
 #[cfg(target_os = "macos")]
 use cli::{AppCommand, DisplayCommand, PackagesCommand, PermissionsCommand};
@@ -167,6 +167,14 @@ fn main() -> anyhow::Result<()> {
                 commands::backup::restore(&name, version.as_deref(), yes)?
             }
         },
+        Commands::Resources { sub, period } => match sub {
+            None => commands::resources::show(resource_period(period))?,
+            Some(ResourcesCommand::Start { name }) => commands::resources::start(&name)?,
+            Some(ResourcesCommand::Stop) => commands::resources::stop()?,
+            Some(ResourcesCommand::Recordings { name }) => {
+                commands::resources::recordings(name.as_deref())?
+            }
+        },
         Commands::Tasks { sub } => match sub {
             None => commands::tasks::list()?,
             Some(TasksCommand::Run { name }) => commands::tasks::run(&name)?,
@@ -264,6 +272,16 @@ fn main() -> anyhow::Result<()> {
     }
 
     Ok(())
+}
+
+fn resource_period(period: ResourcePeriod) -> usage::Period {
+    match period {
+        ResourcePeriod::Hour => usage::Period::Hour,
+        ResourcePeriod::Day => usage::Period::Day,
+        ResourcePeriod::Week => usage::Period::Week,
+        ResourcePeriod::Month => usage::Period::Month,
+        ResourcePeriod::Quarter => usage::Period::Quarter,
+    }
 }
 
 fn share_target(target: cli::ShareArgs) -> commands::share::Target {
