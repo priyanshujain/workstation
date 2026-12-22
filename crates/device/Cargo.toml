@@ -17,6 +17,7 @@ serde.workspace = true
 serde_json.workspace = true
 tabs.workspace = true
 updates.workspace = true
+usage.workspace = true
 worker.workspace = true
 wsctl-core.workspace = true
 
