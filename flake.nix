@@ -36,6 +36,10 @@
         in
         {
           inherit wsctl wsctl-source clipboard-source usage-collector-source;
+          usage-collector =
+            if released "usage-collector"
+            then pkgs.callPackage ./nix/usage-collector-release.nix { }
+            else usage-collector-source;
           default = wsctl;
           clipboard =
             if released "clipsync"
@@ -47,10 +51,6 @@
             then pkgs.callPackage ./nix/remote-docker-release.nix { }
             else pkgs.callPackage ./nix/remote-docker.nix { };
         } // nixpkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isDarwin {
-          usage-collector =
-            if released "usage-collector"
-            then pkgs.callPackage ./nix/usage-collector-release.nix { }
-            else usage-collector-source;
           workstation-app-source = pkgs.callPackage ./nix/app.nix { src = self; wsctl = wsctl-source; };
           workstation-app =
             if released "workstation-app"
@@ -65,7 +65,7 @@
           };
         });
 
-      systemModules.default = ./nix/modules/linux;
+      systemModules.default = import ./nix/modules/linux self;
 
       darwinModules.default = import ./nix/modules/darwin self;
 

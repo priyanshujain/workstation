@@ -7,7 +7,7 @@ rustPlatform.buildRustPackage {
   cargoBuildFlags = [ "--package" "usage" "--bin" "usage-collector" ];
   doCheck = false;
   meta = {
-    description = "Records what each app uses each minute, run as root by launchd";
+    description = "Records what each app uses each minute, run as root by launchd or systemd";
     license = lib.licenses.gpl3Plus;
     mainProgram = "usage-collector";
   };
