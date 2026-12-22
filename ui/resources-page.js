@@ -157,13 +157,14 @@ function topApps(report, kind) {
   const note = resource.partlyMeasured ? `${meaning}, over the measured part only` : meaning
   return card(
     ...top.map((app) => row(labelOf(app), figures.text(app))),
+    ...(kind === 'energy' && report.apps.length && report.apps.every((app) => app.energyJoules === null) ? [row('Apps', 'not measured')] : []),
     row('Unattributed', unattributedText(kind, resource), resource.unattributed === null ? null : note),
   )
 }
 
 function idleUse(report, kind) {
   if (!report.idleKnown) return [quiet('Idle time was not measured in this period.')]
-  if (report.idleSeconds <= 0) return [quiet('The Mac was not idle in this period.')]
+  if (report.idleSeconds <= 0) return [quiet('This device was not idle in this period.')]
   const value = IDLE_FIGURES[kind]
   const top = report.apps
     .filter((app) => app.idle && value(app.idle) > 0)
@@ -348,7 +349,7 @@ export function resourcesPage({ host }) {
     setText(problem, failed ?? [failure, found?.recordingsProblem].filter(Boolean).join('. '))
     problem.hidden = !problem.textContent
     const stale = collects && nowSeconds() - found.latest > STALE_AFTER
-    setText(notice, found && !collects ? 'This device records no usage yet. Only macOS collects it for now.' : stale ? `The last sample is from ${ago(found.latest)}.` : '')
+    setText(notice, found && !collects ? 'This device records no usage yet.' : stale ? `The last sample is from ${ago(found.latest)}.` : '')
     notice.hidden = !notice.textContent
     periods.hidden = !collects
     content.hidden = !collects
