@@ -95,6 +95,7 @@ function sectionFor(page) {
   if (!sections.has(page)) {
     const section = make('section', 'page')
     section.dataset.page = page.id
+    section.hidden = page !== current?.page
     page.mount(section)
     body.append(section)
     sections.set(page, section)
