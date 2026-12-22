@@ -3,6 +3,11 @@ use disk::util::format_size;
 use serde::Serialize;
 use usage::{History, Period, Recording, Recordings, Report, Waste};
 
+const MACHINE: &str = if cfg!(target_os = "macos") {
+    "Mac"
+} else {
+    "machine"
+};
 const WASTE_PERIOD: Period = Period::Day;
 
 #[derive(Debug, Serialize)]
@@ -78,7 +83,7 @@ fn idle_user(waste: &Waste) -> IdleUser {
         .map(|tool| format!(", most of the CPU in {tool}"))
         .unwrap_or_default();
     IdleUser {
-        title: format!("{} {did} while the Mac was idle", waste.app),
+        title: format!("{} {did} while the {MACHINE} was idle", waste.app),
         detail: format!(
             "{:.2} cores, {:.0}% GPU, {}/s written over {:.1} idle hours{tool}.",
             waste.cpu_cores,

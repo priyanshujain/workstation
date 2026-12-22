@@ -23,7 +23,9 @@ pub use recording::{Peaks, RecordedApp, Recording, RecordingReport, Recordings};
 pub fn quittable_programs() -> std::collections::BTreeSet<String> {
     #[cfg(target_os = "macos")]
     return macos::quittable_programs();
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    return linux::quittable_programs();
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     Default::default()
 }
 

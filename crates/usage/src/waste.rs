@@ -10,6 +10,7 @@ pub const IDLE_WRITTEN_PER_SECOND_LIMIT: f64 = 1_000_000.0;
 pub const LEAST_IDLE_SECONDS: f64 = 1800.0;
 
 const NOT_AN_APP: &str = "Ended jobs";
+const CONTAINER: &str = "Container ";
 const TERMINAL_LOGIN: &str = "login";
 
 #[derive(Debug, Clone, PartialEq)]
@@ -45,7 +46,7 @@ pub fn idle_waste(samples: &[Sample], can_be_quit: &BTreeSet<String>) -> Vec<Was
             !small
                 && app != NOT_AN_APP
                 && !terminals.contains(app.as_str())
-                && can_be_quit.contains(app)
+                && (can_be_quit.contains(app) || app.starts_with(CONTAINER))
         })
         .map(|((_, app), total)| {
             let rate = |amount: i64| divided(amount as f64, awake);
