@@ -3,13 +3,14 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use updates::UpdatesReport;
+use usage::Period;
 use worker::Places;
 
 use crate::backup_sets::BackupSets;
 use crate::disk_usage::DiskUsage;
 use crate::open_tabs::OpenTabs;
 use crate::system_info::{self, SystemInfo};
-use crate::{attention, disk_clean, disk_kind, task_log, task_rows};
+use crate::{attention, disk_clean, disk_kind, resources, task_log, task_rows};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "method", content = "params", rename_all = "snake_case")]
@@ -19,6 +20,9 @@ pub enum Request {
     DiskKind { name: String },
     PlanClean { kind: String, paths: Vec<String> },
     Clean { kind: String, paths: Vec<String> },
+    Resources { period: Period },
+    StartRecording { name: String },
+    StopRecording,
     SystemInfo,
     AppInventory,
     AppIcon { path: String, size: u32 },
@@ -39,7 +43,13 @@ impl Request {
     }
 
     pub fn can_repeat(&self) -> bool {
-        !matches!(self, Self::Clean { .. } | Self::RunTask { .. })
+        !matches!(
+            self,
+            Self::Clean { .. }
+                | Self::RunTask { .. }
+                | Self::StartRecording { .. }
+                | Self::StopRecording
+        )
     }
 
     pub fn reads_as_root(&self) -> bool {
@@ -78,6 +88,15 @@ fn respond(
         Request::DiskKind { name } => json(disk_kind::read(&name)?),
         Request::PlanClean { kind, paths } => json(disk_clean::plan(&kind, paths, progress)?),
         Request::Clean { kind, paths } => json(disk_clean::clean(&kind, paths, progress)?),
+        Request::Resources { period } => {
+            json(resources::read(period).map_err(|error| format!("{error:#}"))?)
+        }
+        Request::StartRecording { name } => {
+            json(resources::start_recording(&name).map_err(|error| format!("{error:#}"))?)
+        }
+        Request::StopRecording => {
+            json(resources::stop_recording().map_err(|error| format!("{error:#}"))?)
+        }
         Request::SystemInfo => json(SystemInfo::read(app_version)),
         Request::AppInventory => json(apps::inventory()),
         Request::AppIcon { path, size } => json(apps::icon(&path, size)?),
