@@ -11,6 +11,7 @@ const ROOT: &str = "/sys/fs/cgroup";
 const CONTAINERS: &str = "/var/lib/docker/containers";
 const DOCKER_BUILD: &str = ":docker:";
 const ENDED_JOBS: u64 = 0;
+pub const ENDED_JOBS_NAME: &str = "Ended jobs";
 const SHARED_SLICES: [&str; 6] = [
     "system.slice",
     "user.slice",
@@ -24,7 +25,7 @@ const SHARED_SLICES: [&str; 6] = [
 pub struct Units {
     pub groups: BTreeMap<u64, Group>,
     pub members: BTreeMap<u32, Membership>,
-    pub without_disk: BTreeSet<u64>,
+    pub disk_grown: BTreeMap<u64, Transfer>,
     pub enclosing: BTreeMap<u64, Counters>,
     pub slices_with_disk: Vec<SliceDisk>,
     pub root_cpu_ns: u64,
@@ -35,12 +36,14 @@ pub struct SliceDisk {
     pub ended_jobs: u64,
     pub grown: Transfer,
     pub grown_inside: Transfer,
+    pub ended_cpu_ns: u64,
     pub units: Vec<u64>,
 }
 
 struct Visited {
     cpu_ns: u64,
-    disk: Option<Transfer>,
+    slice_disk: Option<Transfer>,
+    ended_cpu_ns: u64,
     units: Vec<u64>,
 }
 
@@ -92,23 +95,34 @@ impl Units {
         let (Some(id), Ok(cpu_ns)) = (inode(path), cpu_ns(path)) else {
             return Visited {
                 cpu_ns: 0,
-                disk: None,
+                slice_disk: None,
+                ended_cpu_ns: 0,
                 units: Vec::new(),
             };
         };
         let disk = std::fs::read_to_string(path.join("io.stat"))
             .ok()
             .map(|statistics| moved(&statistics));
-        let units = if name.ends_with(".slice") || name.starts_with("user@") {
-            self.enclose(path, id, cpu_ns, disk, &name, known)
-        } else {
-            self.unit(path, id, cpu_ns, disk, &name, known);
-            vec![id]
-        };
+        let raw = disk.unwrap_or_default();
+        self.enclosing.insert(
+            id,
+            Counters {
+                cpu_ns,
+                disk_read: raw.received,
+                disk_written: raw.sent,
+                ..Counters::default()
+            },
+        );
+        if name.ends_with(".slice") || name.starts_with("user@") {
+            return self.enclose(path, id, cpu_ns, disk, &name, known);
+        }
+        self.disk_grown.insert(id, grown_disk(known, id, raw));
+        self.unit(path, id, cpu_ns, &name, known);
         Visited {
             cpu_ns,
-            disk,
-            units: if disk.is_some() { Vec::new() } else { units },
+            slice_disk: None,
+            ended_cpu_ns: 0,
+            units: vec![id],
         }
     }
 
@@ -120,8 +134,9 @@ impl Units {
         disk: Option<Transfer>,
         name: &str,
         known: Option<&Snapshot>,
-    ) -> Vec<u64> {
+    ) -> Visited {
         let mut cpu_inside = 0;
+        let mut ended_inside = 0;
         let mut disk_inside = Transfer::default();
         let mut units = Vec::new();
         for child in children(path) {
@@ -130,7 +145,8 @@ impl Units {
                 continue;
             };
             cpu_inside += grown_cpu(known, child, visited.cpu_ns);
-            if let Some(disk) = visited.disk {
+            ended_inside += visited.ended_cpu_ns;
+            if let Some(disk) = visited.slice_disk {
                 let grown = grown_disk(known, child, disk);
                 disk_inside.received += grown.received;
                 disk_inside.sent += grown.sent;
@@ -138,13 +154,14 @@ impl Units {
             units.extend(visited.units);
         }
 
+        let ended_here = grown_cpu(known, id, cpu_ns).saturating_sub(cpu_inside);
         let own_name = !SHARED_SLICES.contains(&name)
             && !name.starts_with("user-")
             && !name.starts_with("user@");
         let (ended_jobs, owner) = if own_name {
             (id, plain_name(name))
         } else {
-            (ENDED_JOBS, "Ended jobs".to_string())
+            (ENDED_JOBS, ENDED_JOBS_NAME.to_string())
         };
         let before = known
             .and_then(|earlier| earlier.groups.get(&ended_jobs))
@@ -158,50 +175,39 @@ impl Units {
                 ..Group::default()
             })
             .counters
-            .cpu_ns += grown_cpu(known, id, cpu_ns).saturating_sub(cpu_inside);
+            .cpu_ns += ended_here;
+        let ended_cpu_ns = ended_here + ended_inside;
         if let Some(disk) = disk {
             self.slices_with_disk.push(SliceDisk {
                 slice: id,
                 ended_jobs,
                 grown: grown_disk(known, id, disk),
                 grown_inside: disk_inside,
-                units: units.clone(),
+                ended_cpu_ns,
+                units,
             });
-        }
-        let disk = disk.unwrap_or_default();
-        self.enclosing.insert(
-            id,
-            Counters {
+            return Visited {
                 cpu_ns,
-                disk_read: disk.received,
-                disk_written: disk.sent,
-                ..Counters::default()
-            },
-        );
-        units
+                slice_disk: Some(disk),
+                ended_cpu_ns: 0,
+                units: Vec::new(),
+            };
+        }
+        Visited {
+            cpu_ns,
+            slice_disk: None,
+            ended_cpu_ns,
+            units,
+        }
     }
 
-    fn unit(
-        &mut self,
-        path: &Path,
-        id: u64,
-        cpu_ns: u64,
-        disk: Option<Transfer>,
-        name: &str,
-        known: Option<&Snapshot>,
-    ) {
-        if disk.is_none() {
-            self.without_disk.insert(id);
-        }
-        let disk = disk.unwrap_or_default();
+    fn unit(&mut self, path: &Path, id: u64, cpu_ns: u64, name: &str, known: Option<&Snapshot>) {
         self.groups.insert(
             id,
             Group {
                 owner: owner(name, id, known),
                 counters: Counters {
                     cpu_ns,
-                    disk_read: disk.received,
-                    disk_written: disk.sent,
                     ..Counters::default()
                 },
                 ..Group::default()

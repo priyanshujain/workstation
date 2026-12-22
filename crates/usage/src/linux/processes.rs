@@ -38,12 +38,8 @@ pub fn processes(units: &Units, known: Option<&Snapshot>) -> BTreeMap<u32, Proce
             let unit = units.members[&pid].unit;
             let session = interactive.contains(&unit)
                 || units.groups[&unit].owner.as_deref() == Some("Login sessions");
-            let reads_disk = session || units.without_disk.contains(&unit);
             let earlier = known.and_then(|snapshot| snapshot.processes.get(&pid));
-            (
-                pid,
-                process(pid, status, unit, session, reads_disk, page, earlier),
-            )
+            (pid, process(pid, status, unit, session, page, earlier))
         })
         .collect()
 }
@@ -53,7 +49,6 @@ fn process(
     status: Status,
     unit: u64,
     session: bool,
-    reads_disk: bool,
     page: u64,
     earlier: Option<&Process>,
 ) -> Process {
@@ -84,7 +79,7 @@ fn process(
             cpu_ns: status.own_ticks * NS_PER_TICK,
             ..Counters::default()
         },
-        disk_with_reaped: (reads_disk && !manages_others).then(|| disk(pid)).flatten(),
+        disk_with_reaped: (!manages_others).then(|| disk(pid)).flatten(),
         reaped_cpu_ns: if session {
             status.reaped_ticks * NS_PER_TICK
         } else {

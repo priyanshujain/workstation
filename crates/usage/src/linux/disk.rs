@@ -3,22 +3,19 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::units::SliceDisk;
 use crate::snapshot::{Group, Process, Snapshot, Transfer};
 
+const LEAST_ENDED_CPU_NS: u64 = 50_000_000;
+
 pub fn credit(
     groups: &mut BTreeMap<u64, Group>,
     processes: &mut BTreeMap<u32, Process>,
-    without_disk: &BTreeSet<u64>,
+    disk_grown: &BTreeMap<u64, Transfer>,
     known: Option<&Snapshot>,
 ) {
     let Some(known) = known else {
         return;
     };
     let already_counted = reaped_by_the_living(processes, known);
-    for id in without_disk {
-        if let (Some(group), Some(earlier)) = (groups.get_mut(id), known.groups.get(id)) {
-            group.counters.disk_read = earlier.counters.disk_read;
-            group.counters.disk_written = earlier.counters.disk_written;
-        }
-    }
+    let mut by_processes: BTreeMap<u64, Transfer> = BTreeMap::new();
     for (pid, process) in processes {
         let Some(now) = process.disk_with_reaped else {
             continue;
@@ -39,12 +36,18 @@ pub fn credit(
         let total = earlier.map(|earlier| earlier.counters).unwrap_or_default();
         process.counters.disk_read = total.disk_read + read;
         process.counters.disk_written = total.disk_written + written;
-        if without_disk.contains(&process.group)
-            && let Some(group) = groups.get_mut(&process.group)
-        {
-            group.counters.disk_read += read;
-            group.counters.disk_written += written;
-        }
+        let unit = by_processes.entry(process.group).or_default();
+        unit.received += read;
+        unit.sent += written;
+    }
+    for (id, by_unit) in disk_grown {
+        let Some(group) = groups.get_mut(id) else {
+            continue;
+        };
+        let total = known.groups.get(id).map(|g| g.counters).unwrap_or_default();
+        let by_processes = by_processes.get(id).copied().unwrap_or_default();
+        group.counters.disk_read = total.disk_read + by_unit.received.max(by_processes.received);
+        group.counters.disk_written = total.disk_written + by_unit.sent.max(by_processes.sent);
     }
 }
 
@@ -76,7 +79,9 @@ pub fn credit_ended_jobs(
             .unwrap_or_default();
         let (read, read_ahead) = ended(slice.grown.received, named.received, ahead.received);
         let (written, written_ahead) = ended(slice.grown.sent, named.sent, ahead.sent);
-        if let Some(group) = groups.get_mut(&slice.ended_jobs) {
+        if slice.ended_cpu_ns >= LEAST_ENDED_CPU_NS
+            && let Some(group) = groups.get_mut(&slice.ended_jobs)
+        {
             group.counters.disk_read += read;
             group.counters.disk_written += written;
         }
@@ -165,10 +170,13 @@ mod tests {
         let mut groups: BTreeMap<u64, Group> = [(7, Group::default())].into();
         let mut processes: BTreeMap<u32, Process> =
             [(10, writer(1, 165)), (12, writer(10, 5))].into();
-        credit(&mut groups, &mut processes, &[7].into(), Some(&known));
+        let by_unit = |sent| [(7, Transfer { received: 0, sent })].into();
+        credit(&mut groups, &mut processes, &by_unit(0), Some(&known));
 
         assert_eq!(processes[&10].counters.disk_written, 25);
         assert_eq!(processes[&12].counters.disk_written, 5);
         assert_eq!(groups[&7].counters.disk_written, 30);
+        credit(&mut groups, &mut processes, &by_unit(90), Some(&known));
+        assert_eq!(groups[&7].counters.disk_written, 90);
     }
 }
