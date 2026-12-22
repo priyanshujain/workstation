@@ -40,7 +40,7 @@ let
 in
 {
   options.services.workstation = {
-    fromSource = lib.mkEnableOption "building wsctl and the app from the locked commit instead of the last release";
+    fromSource = lib.mkEnableOption "building wsctl, the app and the remote Docker proxy from the locked commit instead of the last release";
 
     package = lib.mkOption {
       type = lib.types.package;
@@ -426,7 +426,7 @@ in
       services.workstation.tasks.remote-docker = {
         title = "Remote Docker";
         description = "Lets local docker commands use the engine on the host set in services.workstation.remoteDocker, through an SSH tunnel. It also syncs bind-mounted folders to that host.";
-        command = [ (lib.getExe packages.remote-docker) "-host" cfg.remoteDocker.host ];
+        command = [ (lib.getExe (if cfg.fromSource then packages.remote-docker-source else packages.remote-docker)) "-host" cfg.remoteDocker.host ];
         environment.PATH = "${pkgs.mutagen}/bin:/usr/local/bin:/usr/bin:/bin";
         keepRunning = true;
       };
