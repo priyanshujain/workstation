@@ -49,6 +49,7 @@ function length(seconds) {
 }
 
 const shown = (kind, value) => (value === null ? 'not measured' : RATES[kind](value))
+const atBusyTimes = (kind, resource, value) => (value === null && resource.average !== null ? 'no active time' : shown(kind, value))
 const labelOf = (app) => (app.context ? `${app.name} (${app.context})` : app.name)
 
 const APP_FIGURES = {
@@ -69,14 +70,14 @@ const IDLE_FIGURES = {
   energy: (idle) => idle.watts,
 }
 
-function unattributedText(kind, resource, awake) {
-  const value = resource.unattributed
-  if (value === null) return 'not measured'
-  if (kind === 'cpu') return `${number((value * awake) / 3600)} core h`
-  if (kind === 'memory') return memory(value)
-  if (kind === 'gpu') return length(value * awake)
-  if (kind === 'energy') return `${number((value * awake) / 3600)} Wh`
-  return moved(value * awake)
+function unattributedText(kind, resource) {
+  if (kind === 'memory') return shown(kind, resource.unattributed)
+  const total = resource.unattributedTotal
+  if (total === null) return 'not measured'
+  if (kind === 'cpu') return `${number(total / 3600)} core h`
+  if (kind === 'gpu') return length(total)
+  if (kind === 'energy') return `${number(total / 3600)} Wh`
+  return moved(total)
 }
 
 function part(slot, amount) {
@@ -92,7 +93,7 @@ function meter(resource) {
   const bar = make('div', 'disk-bar meter')
   const high = Math.max(busy ?? average, average)
   bar.setAttribute('role', 'img')
-  bar.setAttribute('aria-label', `${TITLES[kind]}: ${shown(kind, average)} of ${shown(kind, capacity)}, ${shown(kind, left)} left at busy times`)
+  bar.setAttribute('aria-label', `${TITLES[kind]}: ${shown(kind, average)} of ${shown(kind, capacity)}, ${atBusyTimes(kind, resource, left)} left at busy times`)
   bar.append(part('1', average), part('busy', high - average), part('free', Math.max(capacity - high, 0)))
   return bar
 }
@@ -104,9 +105,9 @@ function resourceBlock(resource) {
   const limit = capacity === null ? '' : ` of ${shown(kind, capacity)}`
   const measured = resource.partlyMeasured ? ', partly measured' : resource.appsOnly ? ', sum of apps' : ''
   head.append(make('strong', null, TITLES[kind]), make('span', 'muted', `${shown(kind, average)}${limit} on average${average === null ? '' : measured}`))
-  const figures = [`Busy ${shown(kind, busy)}`]
+  const figures = [`Busy ${atBusyTimes(kind, resource, busy)}`]
   if (capacity === null) figures.push('no fixed limit')
-  else figures.push(`left ${shown(kind, left)}`)
+  else figures.push(`left ${atBusyTimes(kind, resource, left)}`)
   const bar = meter(resource)
   if (bar) node.append(head, bar, make('p', 'note muted', figures.join(', ')))
   else node.append(head, make('p', 'note muted', figures.join(', ')))
@@ -152,10 +153,11 @@ function topApps(report, kind) {
     .sort((a, b) => figures.order(b) - figures.order(a))
     .slice(0, TOP_APPS)
   const resource = report.resources.find((found) => found.kind === kind)
-  const note = resource.unattributed < 0 ? 'The app figures add up to more than the machine total' : 'Machine total minus the apps'
+  const meaning = resource.unattributed < 0 ? 'The app figures add up to more than the machine total' : 'Machine total minus the apps'
+  const note = resource.partlyMeasured ? `${meaning}, over the measured part only` : meaning
   return card(
     ...top.map((app) => row(labelOf(app), figures.text(app))),
-    row('Unattributed', unattributedText(kind, resource, report.awakeSeconds), resource.unattributed === null ? null : note),
+    row('Unattributed', unattributedText(kind, resource), resource.unattributed === null ? null : note),
   )
 }
 
@@ -182,7 +184,8 @@ function recordedRow(app) {
   const used = app.used
   const figures = [
     `${cores(used.cpuCores)}${signed(app.cpuCoresChange, number, 0.005)}`,
-    `peak ${memory(used.memoryPeak)}${signed(app.memoryChange, memory, 1024 ** 2)}`,
+    `memory ${memory(used.memory)}${signed(app.memoryChange, memory, 1024 ** 2)}`,
+    `peak ${memory(used.memoryPeak)}`,
   ]
   if (used.gpuShare >= 0.001) figures.push(`GPU ${percent(used.gpuShare)}`)
   return row(labelOf(used), undefined, figures.join(', '))
@@ -205,6 +208,7 @@ function recordingDetail(report) {
     row('Power peak', RATES.energy(peaks.watts)),
     ...recordedApps(report).map(recordedRow),
   ]
+  if (report.coversFrom !== null) nodes.unshift(quiet(`Minute samples cover only the last ${length(report.during.to - report.coversFrom)} of this recording.`))
   if (!report.hasBefore) nodes.push(quiet('No samples from the 10 minutes before, so there is no change to show.'))
   else nodes.push(quiet('Changes compare with the 10 minutes before the recording.'))
   return nodes
@@ -340,7 +344,8 @@ export function resourcesPage({ host }) {
 
   function draw(failed) {
     const collects = Boolean(found && found.latest !== null)
-    setText(problem, failed ?? (found?.failure ? `Collection failed: ${found.failure}` : ''))
+    const failure = found?.failure ? `Collection failed: ${found.failure}` : ''
+    setText(problem, failed ?? [failure, found?.recordingsProblem].filter(Boolean).join('. '))
     problem.hidden = !problem.textContent
     const stale = collects && nowSeconds() - found.latest > STALE_AFTER
     setText(notice, found && !collects ? 'This device records no usage yet. Only macOS collects it for now.' : stale ? `The last sample is from ${ago(found.latest)}.` : '')
