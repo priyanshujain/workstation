@@ -1,6 +1,6 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{c_int, c_void};
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Result, ensure};
 
@@ -73,6 +73,17 @@ struct Rusage {
 }
 
 pub fn processes(known: Option<&Snapshot>) -> Result<BTreeMap<u32, Process>> {
+    let pids = listed()?;
+    Ok(pids
+        .into_iter()
+        .filter_map(|pid| {
+            let earlier = known.and_then(|snapshot| snapshot.processes.get(&(pid as u32)));
+            Some((pid as u32, process(pid, earlier)?))
+        })
+        .collect())
+}
+
+fn listed() -> Result<Vec<c_int>> {
     let mut pids = vec![0 as c_int; MOST_PROCESSES];
     let size = std::mem::size_of_val(pids.as_slice()) as c_int;
     // SAFETY: the buffer is valid for `size` bytes.
@@ -83,13 +94,7 @@ pub fn processes(known: Option<&Snapshot>) -> Result<BTreeMap<u32, Process>> {
         std::io::Error::last_os_error()
     );
     pids.truncate(count as usize);
-    Ok(pids
-        .into_iter()
-        .filter_map(|pid| {
-            let earlier = known.and_then(|snapshot| snapshot.processes.get(&(pid as u32)));
-            Some((pid as u32, process(pid, earlier)?))
-        })
-        .collect())
+    Ok(pids)
 }
 
 fn process(pid: c_int, earlier: Option<&Process>) -> Option<Process> {
@@ -150,11 +155,36 @@ fn rusage(pid: c_int) -> Option<Rusage> {
 }
 
 fn program(pid: c_int) -> Option<Program> {
+    path(pid).map(|path| named(&path))
+}
+
+fn path(pid: c_int) -> Option<PathBuf> {
     let mut path = vec![0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
     // SAFETY: the buffer is valid for its whole length.
     let length = unsafe { libc::proc_pidpath(pid, path.as_mut_ptr().cast(), path.len() as u32) };
     path.truncate(usize::try_from(length).ok().filter(|length| *length > 0)?);
-    Some(named(Path::new(std::str::from_utf8(&path).ok()?)))
+    String::from_utf8(path).ok().map(PathBuf::from)
+}
+
+pub fn quittable_programs() -> BTreeSet<String> {
+    listed()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(path)
+        .filter(|path| !part_of_macos(path))
+        .map(|path| named(&path).label().to_string())
+        .collect()
+}
+
+fn part_of_macos(path: &Path) -> bool {
+    let inside = |folder: &str| path.starts_with(folder);
+    let system = ["/System", "/usr", "/bin", "/sbin", "/Library/Apple"]
+        .into_iter()
+        .any(inside);
+    let user_facing = path
+        .components()
+        .any(|part| part.as_os_str() == "Applications");
+    system && !inside("/usr/local") && !(user_facing && !inside("/Library/Apple"))
 }
 
 fn named(path: &Path) -> Program {
@@ -225,6 +255,22 @@ mod tests {
             name("/Applications/Outer.app/Contents/Helpers/Inner.app/Contents/MacOS/Inner"),
             "Outer"
         );
+    }
+
+    #[test]
+    fn apps_shipped_with_macos_can_be_quit_and_its_services_cannot() {
+        let services = [
+            "/System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer",
+            "/usr/libexec/trustd",
+            "/Library/Apple/System/Library/CoreServices/XProtect.app/Contents/MacOS/XProtect",
+        ];
+        assert!(services.iter().all(|path| part_of_macos(Path::new(path))));
+        let apps = [
+            "/System/Applications/Notes.app/Contents/MacOS/Notes",
+            "/usr/local/bin/tool",
+            "/nix/store/abc-tool/bin/tool",
+        ];
+        assert!(!apps.iter().any(|path| part_of_macos(Path::new(path))));
     }
 
     #[test]

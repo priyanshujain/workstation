@@ -4,6 +4,8 @@ mod network;
 mod processes;
 mod registry;
 
+pub use processes::quittable_programs;
+
 use anyhow::Result;
 
 use crate::snapshot::Snapshot;
