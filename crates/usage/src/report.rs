@@ -20,9 +20,10 @@ pub enum Period {
     Quarter,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
+    #[default]
     Cpu,
     Memory,
     Gpu,
@@ -31,8 +32,8 @@ pub enum Kind {
     Energy,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub struct Report {
     pub from: i64,
     pub to: i64,
@@ -45,8 +46,8 @@ pub struct Report {
     pub apps: Vec<AppUse>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub struct Resource {
     pub kind: Kind,
     pub capacity: Option<f64>,
@@ -55,13 +56,14 @@ pub struct Resource {
     pub left: Option<f64>,
     pub idle: Option<f64>,
     pub unattributed: Option<f64>,
+    pub unattributed_total: Option<f64>,
     pub total: Option<f64>,
     pub apps_only: bool,
     pub partly_measured: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase")]
 pub struct MemoryUse {
     pub capacity: i64,
     pub used: i64,
@@ -72,8 +74,8 @@ pub struct MemoryUse {
     pub swap_peak: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub struct AppUse {
     pub name: String,
     pub context: Option<String>,
@@ -92,7 +94,7 @@ pub struct AppUse {
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase")]
 pub struct IdleUse {
     pub cpu_cores: f64,
     pub gpu_share: f64,
@@ -219,6 +221,12 @@ fn resource(kind: Kind, all: &[&Sample], capacity: Capacity) -> Resource {
             .map(|(capacity, busy)| (capacity - busy).max(0.0)),
         idle: average(&idle, |s| mean_level(s, kind)),
         unattributed: average(&whole, |s| unattributed(s, kind)),
+        unattributed_total: (kind != Kind::Memory && !whole.is_empty()).then(|| {
+            whole
+                .iter()
+                .map(|s| amount(&s.machine.unattributed, kind))
+                .sum()
+        }),
         total: (kind != Kind::Memory && !measured.is_empty())
             .then(|| measured.iter().map(|s| amount(&s.machine.used, kind)).sum()),
         apps_only,
