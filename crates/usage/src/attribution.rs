@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use crate::snapshot::{Process, Snapshot};
 
-const SHELLS: [&str; 9] = [
+pub(crate) const SHELLS: [&str; 9] = [
     "sh", "bash", "zsh", "fish", "dash", "ksh", "csh", "tcsh", "nu",
 ];
 const WRAPPERS: [&str; 17] = [

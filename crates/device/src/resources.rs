@@ -12,6 +12,7 @@ pub struct Resources {
     pub failure: Option<String>,
     pub report: Option<Report>,
     pub recordings: Vec<Recording>,
+    pub recordings_problem: Option<String>,
 }
 
 pub struct IdleUser {
@@ -23,11 +24,16 @@ pub struct IdleUser {
 pub fn read(period: Period) -> Result<Resources> {
     let history = History::system();
     let now = now();
+    let (recordings, recordings_problem) = match recordings().all(&history, now) {
+        Ok(found) => (found, None),
+        Err(error) => (Vec::new(), Some(format!("{error:#}"))),
+    };
     Ok(Resources {
         latest: history.latest()?.map(|sample| sample.machine.end),
         failure: history.failure().map(|failure| failure.message),
         report: usage::report(&history.period(period, now)?),
-        recordings: recordings().all(&history, now)?,
+        recordings,
+        recordings_problem,
     })
 }
 
@@ -52,38 +58,27 @@ pub fn idle_users() -> Vec<IdleUser> {
     let now = now();
     let _ = recordings().all(&history, now);
     let hours = history.hours(now - WASTE_PERIOD.seconds(), now);
-    usage::idle_waste(&hours.unwrap_or_default())
+    usage::idle_waste(&hours.unwrap_or_default(), &usage::quittable_programs())
         .iter()
         .map(idle_user)
         .collect()
 }
 
 fn idle_user(waste: &Waste) -> IdleUser {
-    let writes = waste.written_per_second >= usage::IDLE_WRITTEN_PER_SECOND_LIMIT;
-    let computes = waste.cpu_cores >= usage::IDLE_CPU_CORES_LIMIT;
-    let (title, cause) = if computes {
-        (
-            "keeps the CPU busy while the machine is idle",
-            "Likely cause: background work that goes on with nobody there",
-        )
-    } else if writes {
-        (
-            "keeps writing to disk while the machine is idle",
-            "Likely cause: it rewrites the same files again and again",
-        )
+    let did = if waste.cpu_cores >= usage::IDLE_CPU_CORES_LIMIT {
+        "used the CPU"
+    } else if waste.written_per_second >= usage::IDLE_WRITTEN_PER_SECOND_LIMIT {
+        "wrote to disk"
     } else {
-        (
-            "keeps the GPU busy while the machine is idle",
-            "Likely cause: a window or model that keeps drawing or computing",
-        )
+        "used the GPU"
     };
     let tool = waste
         .tool
         .as_ref()
-        .map(|tool| format!(", mostly {tool}"))
+        .map(|tool| format!(", most of the CPU in {tool}"))
         .unwrap_or_default();
     IdleUser {
-        title: format!("{} {title}", waste.app),
+        title: format!("{} {did} while the Mac was idle", waste.app),
         detail: format!(
             "{:.2} cores, {:.0}% GPU, {}/s written over {:.1} idle hours{tool}.",
             waste.cpu_cores,
@@ -91,7 +86,7 @@ fn idle_user(waste: &Waste) -> IdleUser {
             format_size(waste.written_per_second as u64),
             waste.idle_seconds / 3600.0,
         ),
-        cause,
+        cause: "See idle use on the Resources page",
     }
 }
 
