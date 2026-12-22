@@ -32,7 +32,7 @@ function vulnerability(entry) {
 const SERIOUS_WORDS = ['critical', 'high']
 
 function advisory(host, entry) {
-  const fixed = entry.fixed ? `Fixed in ${entry.fixed}` : entry.fix_unknown ? 'Fix not confirmed' : 'No fix released yet'
+  const fixed = entry.waiting_on ? `Waiting on ${entry.waiting_on}` : entry.fixed ? `Fixed in ${entry.fixed}` : entry.fix_unknown ? 'Fix not confirmed' : 'No fix released yet'
   const node = row(`${entry.name} ${entry.installed}`, null, [fixed, someIds(entry.ids)].join('. '))
   const severity = (entry.severity ?? '').trim().toLowerCase()
   const score = make('span', 'tag', severity ? `${severity[0].toUpperCase()}${severity.slice(1)}` : 'Unrated')

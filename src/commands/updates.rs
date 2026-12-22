@@ -122,17 +122,12 @@ pub fn show() -> Result<()> {
         ))
     });
     section("Advisories", &report.advisories, |advisory| {
-        let fix = advisory
-            .fixed
-            .as_ref()
-            .map(|fixed| format!(" → {fixed}"))
-            .unwrap_or_else(|| {
-                if advisory.fix_unknown {
-                    " (fix not confirmed)".into()
-                } else {
-                    " (no fix released yet)".into()
-                }
-            });
+        let fix = match (&advisory.waiting_on, &advisory.fixed) {
+            (Some(source), _) => format!(" (waiting on {source})"),
+            (None, Some(fixed)) => format!(" → {fixed}"),
+            (None, None) if advisory.fix_unknown => " (fix not confirmed)".into(),
+            (None, None) => " (no fix released yet)".into(),
+        };
         Some(format!(
             "{:<20} {}{fix}  {}  {}",
             advisory.name,

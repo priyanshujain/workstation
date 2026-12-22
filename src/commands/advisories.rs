@@ -155,6 +155,7 @@ fn advisory(item: &Installed, findings: Vec<Finding>) -> Option<Advisory> {
         severity: worst.severity.clone(),
         fixed,
         fix_unknown: fixed_is_none && findings.iter().any(|f| f.fix_unknown),
+        waiting_on: None,
         url: worst.url.clone(),
     })
 }

@@ -162,8 +162,8 @@ fn is_serious(severity: &str) -> bool {
 }
 
 fn has_action(advisory: &Advisory) -> bool {
-    advisory.fixed.is_some()
-        || advisory.fix_unknown
+    let may_be_installable = advisory.fixed.is_some() || advisory.fix_unknown;
+    (may_be_installable && advisory.waiting_on.is_none())
         || !matches!(
             severity_of(advisory).as_str(),
             "low" | "medium" | "moderate"
@@ -172,29 +172,37 @@ fn has_action(advisory: &Advisory) -> bool {
 
 fn of_advisory(advisory: &Advisory) -> Item {
     let severity = severity_of(advisory);
-    let serious = is_serious(&severity);
+    let urgent = is_serious(&severity) && advisory.waiting_on.is_none();
     let title = match &advisory.fixed {
-        Some(fixed) => format!("Update {} {} to {fixed}", advisory.name, advisory.installed),
-        None => format!(
+        Some(fixed) if advisory.waiting_on.is_none() => {
+            format!("Update {} {} to {fixed}", advisory.name, advisory.installed)
+        }
+        _ => format!(
             "{} {} has a security advisory",
             advisory.name, advisory.installed
         ),
     };
     let severity = format!("{} severity", severity_label(&severity));
+    let cves = count(advisory.ids.len(), "CVE", "CVEs");
     Item {
-        urgent: serious,
+        urgent,
         title,
-        detail: format!("{severity}, {}.", count(advisory.ids.len(), "CVE", "CVEs")),
-        action: if advisory.fixed.is_some() {
+        detail: match &advisory.waiting_on {
+            Some(source) => format!("{severity}, {cves}. Waiting on {source}."),
+            None => format!("{severity}, {cves}."),
+        },
+        action: if advisory.waiting_on.is_some() {
+            "Read the advisory; there is no fix to install yet"
+        } else if advisory.fixed.is_some() {
             "Read the advisory, then update"
         } else if advisory.fix_unknown {
             "Read the advisory; a fix could not be confirmed"
         } else {
             "Read the advisory; no fix is released yet"
         },
-        kind: if serious { "security" } else { "advisory" },
+        kind: if urgent { "security" } else { "advisory" },
         url: Some(advisory.url.clone()),
-        rank: if serious { 2 } else { 6 },
+        rank: if urgent { 2 } else { 6 },
         ..updates_item()
     }
 }
@@ -298,6 +306,7 @@ mod tests {
             severity: Some(severity.into()),
             fixed: fixed.map(String::from),
             fix_unknown: false,
+            waiting_on: None,
             url: "https://osv.dev/CVE-2026-1".into(),
         }
     }
@@ -342,6 +351,21 @@ mod tests {
         let items = of_updates(Some(pending(vec![unknown])));
         assert_eq!(items.len(), 1);
         assert!(items[0].action.contains("could not be confirmed"));
+    }
+
+    #[test]
+    fn a_serious_advisory_waiting_on_its_source_stays_without_urgency() {
+        let mut waiting = advisory("critical", Some("3.14.12"));
+        waiting.waiting_on = Some("nixpkgs to ship 3.14.12".into());
+        let items = of_updates(Some(pending(vec![waiting])));
+        assert_eq!(items.len(), 1);
+        assert!(!items[0].urgent);
+        assert!(!items[0].title.starts_with("Update"));
+        assert!(
+            items[0]
+                .detail
+                .contains("Waiting on nixpkgs to ship 3.14.12")
+        );
     }
 
     #[test]

@@ -82,6 +82,8 @@ pub struct Advisory {
     pub fixed: Option<String>,
     #[serde(default)]
     pub fix_unknown: bool,
+    #[serde(default)]
+    pub waiting_on: Option<String>,
     pub url: String,
 }
 
