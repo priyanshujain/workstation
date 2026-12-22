@@ -14,7 +14,6 @@ const CLOCK_TRUSTED_AFTER_NS: u64 = 7 * 24 * 3600 * 1_000_000_000;
 pub fn collect(directory: &Path) -> Result<()> {
     let history = History::at(directory);
     let _lock = history.lock()?;
-    let _ = std::fs::remove_file(directory.join("last-sample.json.gz"));
     let stored = state::load(&history.state_path());
     let mut now = read_snapshot(stored.as_ref().map(|state| &state.snapshot))
         .context("cannot read the usage counters")?;
