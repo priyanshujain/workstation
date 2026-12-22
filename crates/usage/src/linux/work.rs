@@ -1,3 +1,4 @@
+use super::units::ENDED_JOBS_NAME;
 use crate::row::{AppRow, Part, Sample};
 
 const WORKING_CORES: f64 = 0.05;
@@ -46,6 +47,7 @@ pub fn works_unattended(sample: &Sample) -> bool {
 fn is_work(row: &AppRow) -> bool {
     let name = row.tool.as_deref().unwrap_or(&row.app);
     row.part == Part::FinishedCommands
+        || row.app == ENDED_JOBS_NAME
         || AGENTS.contains(&name)
         || BUILDS.contains(&name)
         || name
