@@ -30,6 +30,7 @@ mod pending_updates;
 mod remembered;
 mod remote;
 mod request;
+pub mod resources;
 mod serve;
 pub mod system_info;
 mod task_log;
