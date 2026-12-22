@@ -9,6 +9,7 @@ import { homePage } from './home-page.js'
 import { devices, hostOf, onOpened, openingPage, rememberPage, show } from './host.js'
 import { JOB_LOOKS, jobPage } from './job-page.js'
 import { jobsOf } from './jobs.js'
+import { resourcesPage } from './resources-page.js'
 import { systemPage } from './system-page.js'
 
 const TICK_MS = 1000
@@ -50,7 +51,7 @@ function contextOf(device) {
   if (!contexts.has(device)) {
     const host = hostOf(device)
     const context = { host, jobs: jobsOf(host), go: (id) => go(id, device) }
-    context.fixed = [systemPage(context), appsPage(context), diskPage(context)]
+    context.fixed = [systemPage(context), appsPage(context), diskPage(context), resourcesPage(context)]
     context.pages = new Map([home, ...context.fixed].map((page) => [page.id, page]))
     context.jobs.onChange(() => {
       if (selected === context) drawJobLinks()
