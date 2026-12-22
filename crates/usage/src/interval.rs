@@ -114,6 +114,7 @@ pub fn between(earlier: &Snapshot, now: &Snapshot) -> Result<Sample> {
     if now.input_idle_seconds.is_none() {
         unmeasured.push(Unmeasured::Input);
     }
+    unmeasured.extend(&now.unmeasured);
 
     let average = |before: u64, after: u64| (before.midpoint(after)) as i64;
     let peak = |before: u64, after: u64| before.max(after) as i64;

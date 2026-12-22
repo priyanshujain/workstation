@@ -107,6 +107,9 @@ pub enum Unmeasured {
     EnergyTotal,
     Network,
     Input,
+    Gpu,
+    AppEnergy,
+    AppCoreSplit,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]

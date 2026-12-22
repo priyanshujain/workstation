@@ -2,6 +2,8 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::row::Unmeasured;
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Snapshot {
     pub boot: String,
@@ -14,6 +16,8 @@ pub struct Snapshot {
     pub processes: BTreeMap<u32, Process>,
     pub sockets: Option<BTreeMap<u64, Socket>>,
     pub gpu_clients: BTreeMap<u64, GpuClient>,
+    pub enclosing_cpu_ns: BTreeMap<u64, u64>,
+    pub unmeasured: Vec<Unmeasured>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -65,6 +69,7 @@ pub struct Process {
     pub program: Program,
     pub tool: Option<String>,
     pub counters: Counters,
+    pub disk_with_reaped: Option<Transfer>,
     pub reaped_cpu_ns: u64,
     pub memory: u64,
     pub memory_peak: u64,

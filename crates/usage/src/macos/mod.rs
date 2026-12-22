@@ -6,6 +6,8 @@ mod registry;
 
 pub use processes::quittable_programs;
 
+use std::collections::BTreeMap;
+
 use anyhow::Result;
 
 use crate::snapshot::Snapshot;
@@ -46,6 +48,8 @@ pub fn snapshot(known: Option<&Snapshot>) -> Result<Snapshot> {
         processes,
         sockets,
         gpu_clients,
+        enclosing_cpu_ns: BTreeMap::new(),
+        unmeasured: Vec::new(),
     })
 }
 
