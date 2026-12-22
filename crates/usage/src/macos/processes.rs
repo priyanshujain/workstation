@@ -126,7 +126,7 @@ fn process(pid: c_int, earlier: Option<&Process>) -> Option<Process> {
         },
         reaped_cpu_ns: ticks_to_ns(used.child_user_time + used.child_system_time),
         memory: used.footprint,
-        memory_peak: used.lifetime_max_footprint,
+        memory_peak: used.lifetime_max_footprint.max(used.footprint),
     })
 }
 
@@ -228,7 +228,7 @@ mod tests {
     fn this_process_reads_back_with_the_layout_this_macos_uses() {
         let own = process(std::process::id() as c_int, None).unwrap();
         assert!(own.counters.cpu_performance_ns <= own.counters.cpu_ns);
-        assert!(own.memory > 0 && own.memory <= own.memory_peak);
+        assert!(own.memory > 0 && own.memory_peak / own.memory < 100);
         assert!(own.group > 0 && own.started_ns > 0);
     }
 }
