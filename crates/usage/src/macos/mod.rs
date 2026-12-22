@@ -48,7 +48,9 @@ pub fn snapshot(known: Option<&Snapshot>) -> Result<Snapshot> {
         processes,
         sockets,
         gpu_clients,
-        enclosing_cpu_ns: BTreeMap::new(),
+        last_input: None,
+        enclosing: BTreeMap::new(),
+        disk_ahead: BTreeMap::new(),
         unmeasured: Vec::new(),
     })
 }

@@ -16,7 +16,9 @@ pub struct Snapshot {
     pub processes: BTreeMap<u32, Process>,
     pub sockets: Option<BTreeMap<u64, Socket>>,
     pub gpu_clients: BTreeMap<u64, GpuClient>,
-    pub enclosing_cpu_ns: BTreeMap<u64, u64>,
+    pub last_input: Option<i64>,
+    pub enclosing: BTreeMap<u64, Counters>,
+    pub disk_ahead: BTreeMap<u64, Transfer>,
     pub unmeasured: Vec<Unmeasured>,
 }
 

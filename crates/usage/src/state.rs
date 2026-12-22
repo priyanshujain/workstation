@@ -29,7 +29,12 @@ pub fn save(path: &Path, state: &State) -> Result<()> {
 
 fn layout_fingerprint() -> [u8; 8] {
     let mut fingerprint = DefaultHasher::new();
-    (include_str!("snapshot.rs"), include_str!("state.rs")).hash(&mut fingerprint);
+    [
+        include_str!("snapshot.rs"),
+        include_str!("state.rs"),
+        include_str!("row.rs"),
+    ]
+    .hash(&mut fingerprint);
     fingerprint.finish().to_le_bytes()
 }
 
