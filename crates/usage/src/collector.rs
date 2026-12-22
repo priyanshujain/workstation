@@ -8,26 +8,32 @@ use crate::interval::between;
 use crate::snapshot::Snapshot;
 use crate::state::{self, State};
 
-const CLOCK_JUMP_SECONDS: i64 = 24 * 3600;
+const DAY_SECONDS: i64 = 24 * 3600;
+const CLOCK_TRUSTED_AFTER_NS: u64 = 7 * 24 * 3600 * 1_000_000_000;
 
 pub fn collect(directory: &Path) -> Result<()> {
     let history = History::at(directory);
-    let Some(_lock) = history.lock()? else {
-        eprintln!("usage-collector: another run holds the lock, so this one stops");
-        return Ok(());
-    };
-    let previous = state::load(&history.state_path());
-    let mut now = read_snapshot(previous.as_ref().map(|state| &state.snapshot))
+    let _lock = history.lock()?;
+    let _ = std::fs::remove_file(directory.join("last-sample.json.gz"));
+    let stored = state::load(&history.state_path());
+    let mut now = read_snapshot(stored.as_ref().map(|state| &state.snapshot))
         .context("cannot read the usage counters")?;
-    let previous = previous.filter(|state| continues(&state.snapshot, &now));
-    attribute(&mut now, previous.as_ref().map(|state| &state.snapshot));
 
     let wall = now.wall_seconds;
-    let clock_jumped = previous.as_ref().is_some_and(|state| jumped(state, &now));
+    let clock_doubted_for_ns = match &stored {
+        Some(state) => clock_doubt(state, &now),
+        None => {
+            let newest = history.latest()?.map(|sample| sample.machine.end);
+            newest.filter(|end| wall - end >= DAY_SECONDS).map(|_| 0)
+        }
+    };
+    let previous = stored.filter(|state| continues(&state.snapshot, &now));
+    attribute(&mut now, previous.as_ref().map(|state| &state.snapshot));
+
     let mut next = State {
         snapshot: now,
         combined_hour: previous.as_ref().and_then(|state| state.combined_hour),
-        clock_jumped,
+        clock_doubted_for_ns,
     };
     state::save(&history.state_path(), &next)?;
 
@@ -37,7 +43,7 @@ pub fn collect(directory: &Path) -> Result<()> {
     let hour = wall.div_euclid(3600);
     if next.combined_hour != Some(hour) {
         history.combine_hours_before(wall)?;
-        if !clock_jumped {
+        if clock_doubted_for_ns.is_none() {
             history.delete_expired(wall)?;
         }
         next.combined_hour = Some(hour);
@@ -52,15 +58,24 @@ fn continues(earlier: &Snapshot, now: &Snapshot) -> bool {
         && earlier.elapsed_ns < now.elapsed_ns
 }
 
-fn jumped(state: &State, now: &Snapshot) -> bool {
+fn clock_doubt(state: &State, now: &Snapshot) -> Option<u64> {
     let earlier = &state.snapshot;
-    let elapsed = ((now.elapsed_ns - earlier.elapsed_ns) / 1_000_000_000) as i64;
-    let drift = now.wall_seconds - earlier.wall_seconds - elapsed;
-    if drift.abs() < CLOCK_JUMP_SECONDS {
-        state.clock_jumped
+    let counted_ns = if earlier.boot == now.boot {
+        now.elapsed_ns.saturating_sub(earlier.elapsed_ns)
     } else {
-        drift > 0
+        now.elapsed_ns
+    };
+    let unexplained = now.wall_seconds - earlier.wall_seconds - (counted_ns / 1_000_000_000) as i64;
+    if unexplained >= DAY_SECONDS {
+        return Some(0);
     }
+    if unexplained <= -DAY_SECONDS {
+        return None;
+    }
+    state
+        .clock_doubted_for_ns
+        .map(|doubted| doubted + counted_ns)
+        .filter(|doubted| *doubted < CLOCK_TRUSTED_AFTER_NS)
 }
 
 #[cfg(target_os = "macos")]
@@ -77,28 +92,43 @@ fn read_snapshot(_known: Option<&Snapshot>) -> Result<Snapshot> {
 mod tests {
     use super::*;
 
-    fn at(wall_seconds: i64, elapsed: u64) -> Snapshot {
+    const YEAR: i64 = 365 * DAY_SECONDS;
+
+    fn at(boot: &str, wall_seconds: i64, elapsed: u64) -> Snapshot {
         Snapshot {
+            boot: boot.into(),
             wall_seconds,
             elapsed_ns: elapsed * 1_000_000_000,
             ..Snapshot::default()
         }
     }
 
-    #[test]
-    fn a_clock_far_ahead_stops_retention_until_it_returns() {
-        const YEAR: i64 = 365 * 24 * 3600;
-        let state = |snapshot, clock_jumped| State {
-            snapshot,
-            clock_jumped,
+    fn doubt(earlier: Snapshot, doubted: Option<u64>, now: Snapshot) -> Option<u64> {
+        let state = State {
+            snapshot: earlier,
+            clock_doubted_for_ns: doubted,
             ..State::default()
         };
-        assert!(!jumped(&state(at(1000, 10), false), &at(1060, 70)));
-        assert!(jumped(&state(at(1000, 10), false), &at(1060 + YEAR, 70)));
-        assert!(jumped(
-            &state(at(1000 + YEAR, 10), true),
-            &at(1060 + YEAR, 70)
-        ));
-        assert!(!jumped(&state(at(1000 + YEAR, 10), true), &at(1060, 70)));
+        clock_doubt(&state, &now)
+    }
+
+    #[test]
+    fn a_clock_far_ahead_is_doubted_until_it_returns_or_lasts_a_week() {
+        let before = || at("a", 1000, 10);
+        let ahead = || at("a", 1060 + YEAR, 70);
+        assert_eq!(doubt(before(), None, at("a", 1060, 70)), None);
+        assert_eq!(doubt(before(), None, ahead()), Some(0));
+        assert_eq!(doubt(ahead(), Some(0), at("a", 1120, 130)), None);
+        let week = CLOCK_TRUSTED_AFTER_NS / 1_000_000_000;
+        let later = at("a", 1060 + YEAR + week as i64, 70 + week);
+        assert_eq!(doubt(ahead(), Some(0), later), None);
+    }
+
+    #[test]
+    fn a_boot_neither_hides_a_clock_far_ahead_nor_forgets_the_doubt() {
+        let before = || at("a", 1000, 900);
+        assert!(doubt(before(), None, at("b", 1000 + YEAR, 20)).is_some());
+        assert!(doubt(before(), Some(5), at("b", 1300, 20)).is_some());
+        assert_eq!(doubt(before(), None, at("b", 1300, 20)), None);
     }
 }

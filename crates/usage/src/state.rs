@@ -1,11 +1,7 @@
-use std::fs::File;
-use std::io::{BufReader, BufWriter, Write};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::Path;
 
 use anyhow::{Context, Result};
-use flate2::Compression;
-use flate2::read::GzDecoder;
-use flate2::write::GzEncoder;
 use serde::{Deserialize, Serialize};
 
 use crate::snapshot::Snapshot;
@@ -14,29 +10,49 @@ use crate::snapshot::Snapshot;
 pub struct State {
     pub snapshot: Snapshot,
     pub combined_hour: Option<i64>,
-    pub clock_jumped: bool,
+    pub clock_doubted_for_ns: Option<u64>,
 }
 
 pub fn load(path: &Path) -> Option<State> {
-    let file = File::open(path).ok()?;
-    serde_json::from_reader(BufReader::new(GzDecoder::new(file))).ok()
+    let contents = std::fs::read(path).ok()?;
+    let encoded = contents.strip_prefix(&layout_fingerprint())?;
+    postcard::from_bytes(encoded).ok()
 }
 
 pub fn save(path: &Path, state: &State) -> Result<()> {
+    let contents = postcard::to_extend(state, layout_fingerprint().to_vec())?;
     let partial = path.with_extension("partial");
-    write(&partial, state)
-        .and_then(|()| Ok(std::fs::rename(&partial, path)?))
+    std::fs::write(&partial, contents)
+        .and_then(|()| std::fs::rename(&partial, path))
         .with_context(|| format!("failed to write {}", path.display()))
 }
 
-fn write(path: &Path, state: &State) -> Result<()> {
-    let compressed = GzEncoder::new(File::create(path)?, Compression::fast());
-    let mut buffered = BufWriter::with_capacity(64 * 1024, compressed);
-    serde_json::to_writer(&mut buffered, state)?;
-    buffered.flush()?;
-    buffered
-        .into_inner()
-        .map_err(|error| error.into_error())?
-        .finish()?;
-    Ok(())
+fn layout_fingerprint() -> [u8; 8] {
+    let mut fingerprint = DefaultHasher::new();
+    (include_str!("snapshot.rs"), include_str!("state.rs")).hash(&mut fingerprint);
+    fingerprint.finish().to_le_bytes()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_state_from_another_layout_or_a_cut_write_is_not_used() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("state");
+        let state = State {
+            combined_hour: Some(7),
+            ..State::default()
+        };
+        save(&path, &state).unwrap();
+        assert_eq!(load(&path), Some(state));
+
+        let mut contents = std::fs::read(&path).unwrap();
+        std::fs::write(&path, &contents[..contents.len() - 1]).unwrap();
+        assert_eq!(load(&path), None);
+        contents[0] ^= 1;
+        std::fs::write(&path, &contents).unwrap();
+        assert_eq!(load(&path), None);
+    }
 }
