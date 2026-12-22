@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
@@ -10,6 +10,7 @@ use crate::snapshot::{Counters, Machine, Snapshot, Transfer};
 const NS_PER_TICK: u64 = 10_000_000;
 const SECTOR_BYTES: u64 = 512;
 const BUSY_COLUMNS: [usize; 6] = [0, 1, 2, 5, 6, 7];
+const LOGIN_SESSIONS: &str = "/run/systemd/sessions";
 const POWER_ZONES: &str = "/sys/class/powercap";
 
 pub struct Clock {
@@ -39,15 +40,51 @@ fn clock_ns(clock: libc::clockid_t) -> Result<u64> {
     Ok(time.tv_sec.unsigned_abs() * 1_000_000_000 + time.tv_nsec.unsigned_abs())
 }
 
-pub fn input_idle_seconds(now: i64) -> Option<u64> {
+pub fn last_input(clock: &Clock, known: Option<&Snapshot>) -> i64 {
+    let booted = clock.wall_seconds - (clock.elapsed_ns / 1_000_000_000) as i64;
+    [
+        newest_terminal_input(),
+        known.and_then(|earlier| earlier.last_input),
+    ]
+    .into_iter()
+    .flatten()
+    .filter(|at| *at <= clock.wall_seconds)
+    .max()
+    .unwrap_or(booted)
+}
+
+fn newest_terminal_input() -> Option<i64> {
+    let logged_in: BTreeSet<String> = entries(LOGIN_SESSIONS)
+        .filter_map(|(_, path)| std::fs::read_to_string(path).ok())
+        .filter_map(|session| {
+            let console = session.lines().find_map(|line| line.strip_prefix("TTY="))?;
+            Some(console.to_string())
+        })
+        .collect();
     let numbered = |name: &str| !name.is_empty() && name.bytes().all(|b| b.is_ascii_digit());
-    let terminals = entries("/dev/pts")
+    let accessed = |path: &Path| std::fs::metadata(path).ok().map(|found| found.atime());
+    let consoles = entries("/dev")
+        .filter(|(name, _)| name.strip_prefix("tty").is_some_and(numbered))
+        .filter_map(|(name, path)| Some((logged_in.contains(&name), accessed(&path)?)))
+        .collect();
+    entries("/dev/pts")
         .filter(|(name, _)| numbered(name))
-        .chain(entries("/dev").filter(|(name, _)| name.strip_prefix("tty").is_some_and(numbered)));
-    let last_input = terminals
-        .filter_map(|(_, path)| Some(std::fs::metadata(path).ok()?.atime()))
-        .max()?;
-    Some((now - last_input).max(0).unsigned_abs())
+        .filter_map(|(_, path)| accessed(&path))
+        .chain(typed_on(consoles))
+        .max()
+}
+
+fn typed_on(consoles: Vec<(bool, i64)>) -> impl Iterator<Item = i64> {
+    let touched_by_the_system: BTreeSet<i64> = consoles
+        .iter()
+        .filter(|(logged_in, _)| !logged_in)
+        .map(|(_, at)| *at)
+        .collect();
+    consoles
+        .into_iter()
+        .filter(|(logged_in, _)| *logged_in)
+        .map(|(_, at)| at)
+        .filter(move |at| !touched_by_the_system.contains(at))
 }
 
 pub fn machine(cpu_ns: u64, known: Option<&Snapshot>) -> Result<Machine> {
@@ -198,6 +235,28 @@ fn entries(folder: &str) -> impl Iterator<Item = (String, std::path::PathBuf)> +
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn closing_a_session_does_not_forget_its_last_input() {
+        let clock = |wall_seconds| Clock {
+            wall_seconds,
+            awake_ns: 0,
+            elapsed_ns: 1_000_000_000,
+        };
+        let now = 32_000_000_000;
+        let typed = Snapshot {
+            last_input: Some(now - 60),
+            ..Snapshot::default()
+        };
+        assert!(last_input(&clock(now), Some(&typed)) >= now - 60);
+    }
+
+    #[test]
+    fn a_console_counts_only_when_someone_typed_on_it() {
+        let typed = |consoles: &[(bool, i64)]| typed_on(consoles.to_vec()).collect::<Vec<_>>();
+        assert!(typed(&[(true, 500), (false, 500), (false, 500)]).is_empty());
+        assert_eq!(typed(&[(true, 620), (false, 500)]), [620]);
+    }
 
     #[test]
     fn an_energy_counter_that_wraps_keeps_counting() {
