@@ -14,6 +14,7 @@ use anyhow::{Context, Result};
 use crate::row::Unmeasured;
 use crate::snapshot::Snapshot;
 
+pub use units::quittable_programs;
 pub use work::works_unattended;
 
 pub fn snapshot(known: Option<&Snapshot>) -> Result<Snapshot> {
@@ -26,6 +27,7 @@ pub fn snapshot(known: Option<&Snapshot>) -> Result<Snapshot> {
     let mut processes = processes::processes(&found, known);
     let mut groups = found.groups;
     disk::credit(&mut groups, &mut processes, &found.without_disk, known);
+    let disk_ahead = disk::credit_ended_jobs(&mut groups, &found.slices_with_disk, known);
 
     let sockets = network::sockets(&found.members)
         .inspect_err(|error| report_once(known, "network", &error.to_string()))
@@ -33,7 +35,7 @@ pub fn snapshot(known: Option<&Snapshot>) -> Result<Snapshot> {
     let gpu = gpu::clients();
     let mut unmeasured = vec![Unmeasured::AppEnergy, Unmeasured::AppCoreSplit];
     let gpu_clients = match gpu {
-        Ok(clients) => clients,
+        Ok(clients) => gpu::with_missed(clients, &processes, known),
         Err(error) => {
             report_once(known, "GPU", &format!("{error:#}"));
             unmeasured.push(Unmeasured::Gpu);
@@ -42,18 +44,21 @@ pub fn snapshot(known: Option<&Snapshot>) -> Result<Snapshot> {
     };
     gpu::credit(&mut groups, &gpu_clients, &processes, known);
 
+    let last_input = machine::last_input(&clock, known);
     Ok(Snapshot {
         boot,
         wall_seconds: clock.wall_seconds,
         awake_ns: clock.awake_ns,
         elapsed_ns: clock.elapsed_ns,
-        input_idle_seconds: machine::input_idle_seconds(clock.wall_seconds),
+        input_idle_seconds: Some((clock.wall_seconds - last_input).max(0).unsigned_abs()),
         machine: machine::machine(found.root_cpu_ns, known)?,
         groups,
         processes,
         sockets,
         gpu_clients,
-        enclosing_cpu_ns: found.enclosing_cpu_ns,
+        last_input: Some(last_input),
+        enclosing: found.enclosing,
+        disk_ahead,
         unmeasured,
     })
 }

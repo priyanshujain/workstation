@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::units::SliceDisk;
 use crate::snapshot::{Group, Process, Snapshot, Transfer};
 
 pub fn credit(
@@ -45,6 +46,56 @@ pub fn credit(
             group.counters.disk_written += written;
         }
     }
+}
+
+pub fn credit_ended_jobs(
+    groups: &mut BTreeMap<u64, Group>,
+    slices: &[SliceDisk],
+    known: Option<&Snapshot>,
+) -> BTreeMap<u64, Transfer> {
+    let Some(known) = known else {
+        return BTreeMap::new();
+    };
+    let mut ahead_now = BTreeMap::new();
+    for slice in slices {
+        let mut named = slice.grown_inside;
+        for id in &slice.units {
+            let before = known.groups.get(id).map(|g| g.counters).unwrap_or_default();
+            if let Some(group) = groups.get(id) {
+                named.received += group.counters.disk_read.saturating_sub(before.disk_read);
+                named.sent += group
+                    .counters
+                    .disk_written
+                    .saturating_sub(before.disk_written);
+            }
+        }
+        let ahead = known
+            .disk_ahead
+            .get(&slice.slice)
+            .copied()
+            .unwrap_or_default();
+        let (read, read_ahead) = ended(slice.grown.received, named.received, ahead.received);
+        let (written, written_ahead) = ended(slice.grown.sent, named.sent, ahead.sent);
+        if let Some(group) = groups.get_mut(&slice.ended_jobs) {
+            group.counters.disk_read += read;
+            group.counters.disk_written += written;
+        }
+        ahead_now.insert(
+            slice.slice,
+            Transfer {
+                received: read_ahead,
+                sent: written_ahead,
+            },
+        );
+    }
+    ahead_now
+}
+
+fn ended(on_disk: u64, named: u64, ahead_before: u64) -> (u64, u64) {
+    (
+        on_disk.saturating_sub(named + ahead_before),
+        named.saturating_sub(on_disk),
+    )
 }
 
 fn reaped_by_the_living(
@@ -97,6 +148,13 @@ mod tests {
             }),
             ..Process::default()
         }
+    }
+
+    #[test]
+    fn writes_that_reach_the_disk_a_minute_later_are_not_ended_jobs() {
+        assert_eq!(ended(0, 100, 0), (0, 100));
+        assert_eq!(ended(100, 0, 100), (0, 0));
+        assert_eq!(ended(430, 30, 0), (400, 0));
     }
 
     #[test]

@@ -5,10 +5,11 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 
 use super::{number, read};
-use crate::snapshot::{Counters, Group, Snapshot};
+use crate::snapshot::{Counters, Group, Snapshot, Transfer};
 
 const ROOT: &str = "/sys/fs/cgroup";
 const CONTAINERS: &str = "/var/lib/docker/containers";
+const DOCKER_BUILD: &str = ":docker:";
 const ENDED_JOBS: u64 = 0;
 const SHARED_SLICES: [&str; 6] = [
     "system.slice",
@@ -24,8 +25,23 @@ pub struct Units {
     pub groups: BTreeMap<u64, Group>,
     pub members: BTreeMap<u32, Membership>,
     pub without_disk: BTreeSet<u64>,
-    pub enclosing_cpu_ns: BTreeMap<u64, u64>,
+    pub enclosing: BTreeMap<u64, Counters>,
+    pub slices_with_disk: Vec<SliceDisk>,
     pub root_cpu_ns: u64,
+}
+
+pub struct SliceDisk {
+    pub slice: u64,
+    pub ended_jobs: u64,
+    pub grown: Transfer,
+    pub grown_inside: Transfer,
+    pub units: Vec<u64>,
+}
+
+struct Visited {
+    cpu_ns: u64,
+    disk: Option<Transfer>,
+    units: Vec<u64>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -39,16 +55,29 @@ pub fn units(known: Option<&Snapshot>) -> Result<Units> {
     let root = Path::new(ROOT);
     let id = inode(root).context("this machine has no unified cgroup hierarchy")?;
     found.root_cpu_ns = cpu_ns(root)?;
+    let mut grown_in_units = 0;
     let mut in_units = 0;
     for child in children(root) {
-        in_units += found.visit(&child, known);
+        let visited = found.visit(&child, known);
+        in_units += visited.cpu_ns;
+        grown_in_units += inode(&child).map_or(0, |id| grown_cpu(known, id, visited.cpu_ns));
     }
+    let kernel_cpu_ns = match known {
+        Some(earlier) => {
+            let before = earlier.groups.get(&id).map_or(0, |g| g.counters.cpu_ns);
+            let grown = found
+                .root_cpu_ns
+                .saturating_sub(earlier.machine.counters.cpu_ns);
+            before + grown.saturating_sub(grown_in_units)
+        }
+        None => found.root_cpu_ns.saturating_sub(in_units),
+    };
     found.groups.insert(
         id,
         Group {
             owner: Some("Linux kernel".into()),
             counters: Counters {
-                cpu_ns: found.root_cpu_ns.saturating_sub(in_units),
+                cpu_ns: kernel_cpu_ns,
                 ..Counters::default()
             },
             ..Group::default()
@@ -58,75 +87,126 @@ pub fn units(known: Option<&Snapshot>) -> Result<Units> {
 }
 
 impl Units {
-    fn visit(&mut self, path: &Path, known: Option<&Snapshot>) -> u64 {
+    fn visit(&mut self, path: &Path, known: Option<&Snapshot>) -> Visited {
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         let (Some(id), Ok(cpu_ns)) = (inode(path), cpu_ns(path)) else {
-            return 0;
+            return Visited {
+                cpu_ns: 0,
+                disk: None,
+                units: Vec::new(),
+            };
         };
-        if name.ends_with(".slice") || name.starts_with("user@") {
-            self.enclose(path, id, cpu_ns, &name, known);
+        let disk = std::fs::read_to_string(path.join("io.stat"))
+            .ok()
+            .map(|statistics| moved(&statistics));
+        let units = if name.ends_with(".slice") || name.starts_with("user@") {
+            self.enclose(path, id, cpu_ns, disk, &name, known)
         } else {
-            self.unit(path, id, cpu_ns, &name, known);
+            self.unit(path, id, cpu_ns, disk, &name, known);
+            vec![id]
+        };
+        Visited {
+            cpu_ns,
+            disk,
+            units: if disk.is_some() { Vec::new() } else { units },
         }
-        cpu_ns
     }
 
-    fn enclose(&mut self, path: &Path, id: u64, cpu_ns: u64, name: &str, known: Option<&Snapshot>) {
-        let grown = |id: u64, now: u64| match known {
-            Some(earlier) => now.saturating_sub(cpu_before(earlier, id)),
-            None => 0,
-        };
-        let mut grown_inside = 0;
+    fn enclose(
+        &mut self,
+        path: &Path,
+        id: u64,
+        cpu_ns: u64,
+        disk: Option<Transfer>,
+        name: &str,
+        known: Option<&Snapshot>,
+    ) -> Vec<u64> {
+        let mut cpu_inside = 0;
+        let mut disk_inside = Transfer::default();
+        let mut units = Vec::new();
         for child in children(path) {
-            let now = self.visit(&child, known);
-            grown_inside += inode(&child).map_or(0, |id| grown(id, now));
+            let visited = self.visit(&child, known);
+            let Some(child) = inode(&child) else {
+                continue;
+            };
+            cpu_inside += grown_cpu(known, child, visited.cpu_ns);
+            if let Some(disk) = visited.disk {
+                let grown = grown_disk(known, child, disk);
+                disk_inside.received += grown.received;
+                disk_inside.sent += grown.sent;
+            }
+            units.extend(visited.units);
         }
-        let ended_ns = grown(id, cpu_ns).saturating_sub(grown_inside);
-        self.enclosing_cpu_ns.insert(id, cpu_ns);
 
         let own_name = !SHARED_SLICES.contains(&name)
             && !name.starts_with("user-")
             && !name.starts_with("user@");
-        let (group, owner) = if own_name {
+        let (ended_jobs, owner) = if own_name {
             (id, plain_name(name))
         } else {
             (ENDED_JOBS, "Ended jobs".to_string())
         };
         let before = known
-            .and_then(|earlier| earlier.groups.get(&group))
-            .map_or(0, |group| group.counters.cpu_ns);
+            .and_then(|earlier| earlier.groups.get(&ended_jobs))
+            .map(|group| group.counters)
+            .unwrap_or_default();
         self.groups
-            .entry(group)
+            .entry(ended_jobs)
             .or_insert_with(|| Group {
                 owner: Some(owner),
-                counters: Counters {
-                    cpu_ns: before,
-                    ..Counters::default()
-                },
+                counters: before,
                 ..Group::default()
             })
             .counters
-            .cpu_ns += ended_ns;
-    }
-
-    fn unit(&mut self, path: &Path, id: u64, cpu_ns: u64, name: &str, known: Option<&Snapshot>) {
-        let mut group = Group {
-            owner: owner(name, id, known),
-            counters: Counters {
+            .cpu_ns += grown_cpu(known, id, cpu_ns).saturating_sub(cpu_inside);
+        if let Some(disk) = disk {
+            self.slices_with_disk.push(SliceDisk {
+                slice: id,
+                ended_jobs,
+                grown: grown_disk(known, id, disk),
+                grown_inside: disk_inside,
+                units: units.clone(),
+            });
+        }
+        let disk = disk.unwrap_or_default();
+        self.enclosing.insert(
+            id,
+            Counters {
                 cpu_ns,
+                disk_read: disk.received,
+                disk_written: disk.sent,
                 ..Counters::default()
             },
-            ..Group::default()
-        };
-        match std::fs::read_to_string(path.join("io.stat")) {
-            Ok(statistics) => {
-                (group.counters.disk_read, group.counters.disk_written) = moved(&statistics);
-            }
-            Err(_) => {
-                self.without_disk.insert(id);
-            }
+        );
+        units
+    }
+
+    fn unit(
+        &mut self,
+        path: &Path,
+        id: u64,
+        cpu_ns: u64,
+        disk: Option<Transfer>,
+        name: &str,
+        known: Option<&Snapshot>,
+    ) {
+        if disk.is_none() {
+            self.without_disk.insert(id);
         }
-        self.groups.insert(id, group);
+        let disk = disk.unwrap_or_default();
+        self.groups.insert(
+            id,
+            Group {
+                owner: owner(name, id, known),
+                counters: Counters {
+                    cpu_ns,
+                    disk_read: disk.received,
+                    disk_written: disk.sent,
+                    ..Counters::default()
+                },
+                ..Group::default()
+            },
+        );
         self.join(path, id);
     }
 
@@ -144,14 +224,28 @@ impl Units {
     }
 }
 
-fn cpu_before(earlier: &Snapshot, id: u64) -> u64 {
-    let unit = || Some(earlier.groups.get(&id)?.counters.cpu_ns);
-    earlier
-        .enclosing_cpu_ns
-        .get(&id)
-        .copied()
-        .or_else(unit)
-        .unwrap_or(0)
+fn before(known: Option<&Snapshot>, id: u64) -> Option<Counters> {
+    let earlier = known?;
+    let unit = || Some(earlier.groups.get(&id)?.counters);
+    Some(
+        earlier
+            .enclosing
+            .get(&id)
+            .copied()
+            .or_else(unit)
+            .unwrap_or_default(),
+    )
+}
+
+fn grown_cpu(known: Option<&Snapshot>, id: u64, now: u64) -> u64 {
+    before(known, id).map_or(0, |before| now.saturating_sub(before.cpu_ns))
+}
+
+fn grown_disk(known: Option<&Snapshot>, id: u64, now: Transfer) -> Transfer {
+    before(known, id).map_or_else(Transfer::default, |before| Transfer {
+        received: now.received.saturating_sub(before.disk_read),
+        sent: now.sent.saturating_sub(before.disk_written),
+    })
 }
 
 fn owner(name: &str, id: u64, known: Option<&Snapshot>) -> Option<String> {
@@ -166,6 +260,9 @@ fn owner(name: &str, id: u64, known: Option<&Snapshot>) -> Option<String> {
         .and_then(|name| name.strip_suffix(".scope"))
     {
         return Some(container_name(container).unwrap_or_else(|| "Container".into()));
+    }
+    if name.contains(DOCKER_BUILD) {
+        return Some("Docker build".into());
     }
     if name.starts_with("session-") {
         return Some("Login sessions".into());
@@ -185,6 +282,15 @@ fn launched_app(name: &str) -> Option<String> {
         _ => parts.first()?,
     };
     Some(app.replace("\\x2d", "-"))
+}
+
+pub fn quittable_programs() -> BTreeSet<String> {
+    children(&Path::new(ROOT).join("user.slice"))
+        .iter()
+        .flat_map(|user| children(user))
+        .flat_map(|manager| children(&manager.join("app.slice")))
+        .filter_map(|unit| owner(unit.file_name()?.to_str()?, 0, None))
+        .collect()
 }
 
 fn container_name(id: &str) -> Option<String> {
@@ -225,14 +331,17 @@ fn cpu_ns(path: &Path) -> Result<u64> {
         .context("cpu.stat has no usage_usec")
 }
 
-fn moved(statistics: &str) -> (u64, u64) {
+fn moved(statistics: &str) -> Transfer {
     let sum = |key: &str| {
         statistics
             .split_whitespace()
             .filter_map(|field| field.strip_prefix(key).and_then(number))
             .sum()
     };
-    (sum("rbytes="), sum("wbytes="))
+    Transfer {
+        received: sum("rbytes="),
+        sent: sum("wbytes="),
+    }
 }
 
 #[cfg(test)]
@@ -243,6 +352,10 @@ mod tests {
     fn unit_names_become_app_names() {
         let name = |unit: &str| owner(unit, 1, None);
         assert_eq!(name("nix-daemon.service").as_deref(), Some("nix-daemon"));
+        assert_eq!(
+            name("system.slice:docker:pq1").as_deref(),
+            Some("Docker build")
+        );
         assert_eq!(name("getty@tty1.service").as_deref(), Some("getty"));
         let app = |scope: &str| name(scope).unwrap();
         assert_eq!(app("app-niri-brave\\x2dorigin-3050.scope"), "brave-origin");
