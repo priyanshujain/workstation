@@ -180,6 +180,9 @@ pub fn gpu_clients() -> BTreeMap<u64, GpuClient> {
                 .iter()
                 .filter_map(|queue| number(queue.as_dictionary()?.get("accumulatedGPUTime")))
                 .sum();
+            if busy_ns == 0 {
+                return None;
+            }
             let creator = client.property("IOUserClientCreator")?;
             let pid = creator
                 .as_string()?

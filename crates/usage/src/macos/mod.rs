@@ -22,7 +22,11 @@ unsafe extern "C" {
 pub fn snapshot(known: Option<&Snapshot>) -> Result<Snapshot> {
     let clock = machine::clock()?;
     let sockets = network::sockets()
-        .inspect_err(|error| eprintln!("usage-collector: no network use per app: {error:#}"))
+        .inspect_err(|error| {
+            if known.is_none_or(|earlier| earlier.sockets.is_some()) {
+                eprintln!("usage-collector: no network use per app: {error:#}");
+            }
+        })
         .ok();
     let interfaces = machine::interfaces()?;
     let processes = processes::processes(known)?;
