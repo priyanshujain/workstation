@@ -1,9 +1,11 @@
-use std::fs::{File, OpenOptions};
+use std::fs::{File, OpenOptions, Permissions};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::os::fd::AsRawFd;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use time::macros::format_description;
 use time::{Date, Duration, OffsetDateTime};
@@ -12,6 +14,9 @@ use crate::combine::combine;
 use crate::interval::fold_small;
 use crate::row::{AppRow, Row, Sample};
 
+const OWNER_ONLY: u32 = 0o600;
+const LONGEST_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+const LOCK_RETRY: std::time::Duration = std::time::Duration::from_millis(100);
 const HOUR: i64 = 3600;
 const MINUTES_IN_HOUR: i64 = 60;
 const MINUTES_KEPT: Duration = Duration::days(2);
@@ -92,10 +97,10 @@ impl History {
     }
 
     pub(crate) fn state_path(&self) -> PathBuf {
-        self.directory.join("last-sample.json.gz")
+        self.directory.join("last-sample.bin")
     }
 
-    pub(crate) fn lock(&self) -> Result<Option<File>> {
+    pub(crate) fn lock(&self) -> Result<File> {
         std::fs::create_dir_all(&self.directory)
             .with_context(|| format!("failed to create {}", self.directory.display()))?;
         let path = self.directory.join("collector.lock");
@@ -103,26 +108,34 @@ impl History {
             .create(true)
             .truncate(false)
             .write(true)
+            .mode(OWNER_ONLY)
             .open(&path)
             .with_context(|| format!("failed to open {}", path.display()))?;
+        file.set_permissions(Permissions::from_mode(OWNER_ONLY))?;
+        let started = Instant::now();
         // SAFETY: the descriptor belongs to `file`, which outlives the call.
-        let locked = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0;
-        Ok(locked.then_some(file))
+        while unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+            ensure!(
+                started.elapsed() < LONGEST_LOCK_WAIT,
+                "another process holds {}, so nothing was stored",
+                path.display()
+            );
+            std::thread::sleep(LOCK_RETRY);
+        }
+        Ok(file)
     }
 
     pub(crate) fn add_minute(&self, sample: &Sample) -> Result<()> {
-        self.append(Series::Minutes, sample.machine.end, &[sample])
+        let path = self
+            .directory
+            .join(Series::Minutes.file_name(day(sample.machine.end)?)?);
+        append_lines(&path, lines(std::slice::from_ref(sample))?)
+            .with_context(|| format!("failed to write {}", path.display()))
     }
 
     pub(crate) fn combine_hours_before(&self, now: i64) -> Result<()> {
         let current_hour = now.div_euclid(HOUR);
-        let oldest = now - MINUTES_KEPT.whole_seconds();
-        let from = self
-            .hours(oldest, now)?
-            .iter()
-            .map(|sample| sample.machine.end)
-            .max()
-            .unwrap_or(oldest);
+        let from = self.newest_hour(now)?.unwrap_or(0);
         let minutes = self.minutes(from, now)?;
         let hour_of = |sample: &Sample| (sample.machine.end - 1).div_euclid(HOUR);
         let mut hours: Vec<i64> = minutes.iter().map(hour_of).collect();
@@ -144,9 +157,29 @@ impl History {
                     combine(&chosen).map(|sample| spanning(sample, end - HOUR, end))
                 })
                 .collect();
-            self.append(Series::Hours, end, &combined.iter().collect::<Vec<_>>())?;
+            self.add_hour(end, &combined)?;
         }
         Ok(())
+    }
+
+    fn newest_hour(&self, now: i64) -> Result<Option<i64>> {
+        for (_, path) in self.files(Series::Hours)?.iter().rev() {
+            let newest = samples(path, 0)?
+                .iter()
+                .map(|sample| sample.machine.end)
+                .filter(|end| *end <= now)
+                .max();
+            if newest.is_some() {
+                return Ok(newest);
+            }
+        }
+        Ok(None)
+    }
+
+    fn add_hour(&self, end: i64, by_idle_state: &[Sample]) -> Result<()> {
+        let path = self.directory.join(Series::Hours.file_name(day(end)?)?);
+        replace_with_added(&path, &lines(by_idle_state)?)
+            .with_context(|| format!("failed to write {}", path.display()))
     }
 
     pub(crate) fn delete_expired(&self, now: i64) -> Result<()> {
@@ -203,20 +236,6 @@ impl History {
         files.sort();
         Ok(files)
     }
-
-    fn append(&self, series: Series, at: i64, batch: &[&Sample]) -> Result<()> {
-        let mut lines = Vec::new();
-        for sample in batch {
-            for app in &sample.apps {
-                serde_json::to_writer(&mut lines, &Row::App(app.clone()))?;
-                lines.push(b'\n');
-            }
-            serde_json::to_writer(&mut lines, &Row::Machine(Box::new(sample.machine.clone())))?;
-            lines.push(b'\n');
-        }
-        let path = self.directory.join(series.file_name(day(at)?)?);
-        append_lines(&path, lines).with_context(|| format!("failed to write {}", path.display()))
-    }
 }
 
 impl Series {
@@ -236,6 +255,35 @@ impl Series {
         let date = name.strip_prefix(self.prefix())?.strip_suffix(".jsonl")?;
         Date::parse(date, format_description!("[year]-[month]-[day]")).ok()
     }
+}
+
+fn lines(batch: &[Sample]) -> Result<Vec<u8>> {
+    let mut lines = Vec::new();
+    for sample in batch {
+        for app in &sample.apps {
+            serde_json::to_writer(&mut lines, &Row::App(app.clone()))?;
+            lines.push(b'\n');
+        }
+        serde_json::to_writer(&mut lines, &Row::Machine(Box::new(sample.machine.clone())))?;
+        lines.push(b'\n');
+    }
+    Ok(lines)
+}
+
+fn replace_with_added(path: &Path, lines: &[u8]) -> Result<()> {
+    let mut contents = match std::fs::read(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        contents => contents?,
+    };
+    if contents.last().is_some_and(|last| *last != b'\n') {
+        contents.push(b'\n');
+    }
+    contents.extend_from_slice(lines);
+    let partial = path.with_extension("partial");
+    let mut file = File::create(&partial)?;
+    file.write_all(&contents)?;
+    file.sync_all()?;
+    Ok(std::fs::rename(&partial, path)?)
 }
 
 fn append_lines(path: &Path, mut lines: Vec<u8>) -> Result<()> {
@@ -387,6 +435,26 @@ mod tests {
         assert_eq!(summary, [(true, 3, 100, 3), (false, 3, 100, 2)]);
         assert!(hours.iter().all(|hour| hour.apps.len() == 1));
         assert_eq!(hours[1].machine.awake_seconds, 120.0);
+    }
+
+    #[test]
+    fn minutes_from_before_a_long_break_reach_the_hours_before_deletion() {
+        let (_directory, history) = history();
+        history.add_minute(&sample(NOON - HOUR, false, 1)).unwrap();
+        history.combine_hours_before(NOON).unwrap();
+        history.add_minute(&sample(NOON, false, 7)).unwrap();
+
+        let back = NOON + 10 * 24 * HOUR;
+        history.combine_hours_before(back).unwrap();
+        history.delete_expired(back).unwrap();
+        assert!(history.minutes(0, back).unwrap().is_empty());
+        let cpu: Vec<i64> = history
+            .hours(0, back)
+            .unwrap()
+            .iter()
+            .map(|hour| hour.apps[0].used.cpu_us)
+            .collect();
+        assert_eq!(cpu, [1, 7]);
     }
 
     #[test]
