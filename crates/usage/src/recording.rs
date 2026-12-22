@@ -103,6 +103,9 @@ impl Recordings {
     }
 
     pub fn all(&self, history: &History, now: i64) -> Result<Vec<Recording>> {
+        if !self.path.exists() {
+            return Ok(Vec::new());
+        }
         self.change(|recordings| {
             let mut shown = Vec::new();
             for recording in recordings.iter_mut() {
