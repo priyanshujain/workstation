@@ -25,6 +25,7 @@ type Tool = Option<String>;
 
 pub fn between(earlier: &Snapshot, now: &Snapshot) -> Result<Sample> {
     let elapsed_seconds = (now.elapsed_ns - earlier.elapsed_ns) as f64 / 1e9;
+    let awake_seconds = (now.awake_ns - earlier.awake_ns) as f64 / 1e9;
     let end = now.wall_seconds;
     let mut rows: BTreeMap<(String, Part, Tool), AppRow> = BTreeMap::new();
     let mut overcounted = Amounts::default();
@@ -72,7 +73,12 @@ pub fn between(earlier: &Snapshot, now: &Snapshot) -> Result<Sample> {
     }
 
     let machine = now.machine.counters.since(&earlier.machine.counters);
-    check_against_machine(groups_cpu_ns, machine.cpu_ns)?;
+    let ended_groups = earlier
+        .groups
+        .keys()
+        .filter(|id| !now.groups.contains_key(id))
+        .count() as i64;
+    check_against_machine(groups_cpu_ns, machine.cpu_ns, ended_groups > 0)?;
 
     let apps = fold_small(rows.into_values().collect(), end, 1);
     let mut attributed = Amounts::default();
@@ -120,9 +126,9 @@ pub fn between(earlier: &Snapshot, now: &Snapshot) -> Result<Sample> {
         machine: MachineRow {
             start: end - elapsed_seconds.round() as i64,
             end,
-            awake_seconds: milliseconds((now.awake_ns - earlier.awake_ns) as f64 / 1e9),
+            awake_seconds: milliseconds(awake_seconds),
             idle: now.input_idle_seconds.is_some_and(|seconds| {
-                seconds >= IDLE_AFTER_SECONDS.max(elapsed_seconds.ceil() as u64)
+                seconds >= IDLE_AFTER_SECONDS.max(awake_seconds.ceil() as u64)
             }),
             input_idle_seconds: now.input_idle_seconds,
             capacity: Capacity {
@@ -144,11 +150,7 @@ pub fn between(earlier: &Snapshot, now: &Snapshot) -> Result<Sample> {
                 unattributed: memory_used - compressed + before_compression - attributed_memory,
             },
             gpu_percent: today.gpu_percent,
-            ended_groups: earlier
-                .groups
-                .keys()
-                .filter(|id| !now.groups.contains_key(id))
-                .count() as i64,
+            ended_groups,
             unmeasured,
             busiest: None,
         },
@@ -373,11 +375,11 @@ fn split(
     Parts { rows, overcounted }
 }
 
-fn check_against_machine(groups_ns: u64, machine_ns: u64) -> Result<()> {
+fn check_against_machine(groups_ns: u64, machine_ns: u64, some_ended: bool) -> Result<()> {
     const SLACK_NS: u64 = 3_000_000_000;
     ensure!(
         groups_ns <= machine_ns + machine_ns / 4 + SLACK_NS
-            && machine_ns <= groups_ns.saturating_mul(4) + SLACK_NS,
+            && (some_ended || machine_ns <= groups_ns.saturating_mul(4) + SLACK_NS),
         "the app totals ({:.1} CPU s) do not fit the machine total ({:.1} CPU s), so this interval was not stored. A macOS update may have changed the coalition counters",
         groups_ns as f64 / 1e9,
         machine_ns as f64 / 1e9,
@@ -635,18 +637,34 @@ mod tests {
     }
 
     #[test]
-    fn idle_needs_five_quiet_minutes_and_counts_awake_time_only() {
+    fn idle_and_capacity_count_awake_time_only() {
         let before = at(100, 50);
-        let mut after = at(700, 60);
+        let mut after = at(2100, 60);
         after.awake_ns = 160 * SECOND;
         after.input_idle_seconds = Some(400);
         let machine = between(&before, &after).unwrap().machine;
-        assert!(!machine.idle);
+        assert!(machine.idle);
         assert_eq!(machine.awake_seconds, 60.0);
-        assert_eq!(machine.end - machine.start, 600);
+        assert_eq!(machine.end - machine.start, 2000);
 
-        after.input_idle_seconds = Some(650);
-        assert!(between(&before, &after).unwrap().machine.idle);
+        after.input_idle_seconds = Some(299);
+        assert!(!between(&before, &after).unwrap().machine.idle);
+        after.awake_ns = 700 * SECOND;
+        after.input_idle_seconds = Some(400);
+        assert!(!between(&before, &after).unwrap().machine.idle);
+    }
+
+    #[test]
+    fn a_busy_app_that_quit_leaves_its_use_unattributed() {
+        let mut before = at(100, 50);
+        before.groups.insert(3, Group::default());
+        let mut after = at(160, 51);
+        after.machine.counters.cpu_ns = 90 * SECOND;
+        let machine = between(&before, &after).unwrap().machine;
+        assert_eq!(machine.unattributed.cpu_us, 39_000_000);
+
+        before.groups.remove(&3);
+        assert!(between(&before, &after).is_err());
     }
 
     #[test]
