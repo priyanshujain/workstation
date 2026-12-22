@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
-use crate::combine::rate;
+use crate::combine::minute_rates;
 use crate::history::History;
 use crate::row::{Amounts, AppRow, Capacity, Part, Sample, Unmeasured};
 
@@ -257,8 +257,8 @@ fn unattributed(sample: &Sample, kind: Kind) -> f64 {
 fn percentile_95(samples: &[&Sample], kind: Kind) -> Option<f64> {
     let mut values: Vec<(f64, f64)> = samples
         .iter()
-        .map(|s| {
-            let rates = rate(&s.machine);
+        .flat_map(|s| minute_rates(&s.machine))
+        .map(|(awake_seconds, rates)| {
             let value = match kind {
                 Kind::Cpu => rates.cpu_cores,
                 Kind::Memory => rates.memory as f64,
@@ -267,7 +267,7 @@ fn percentile_95(samples: &[&Sample], kind: Kind) -> Option<f64> {
                 Kind::Network => rates.network_per_second as f64,
                 Kind::Energy => rates.watts,
             };
-            (value, s.machine.awake_seconds)
+            (value, awake_seconds)
         })
         .collect();
     values.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -463,6 +463,29 @@ mod tests {
         let report = report(&[hour]).unwrap();
         assert_eq!(of(&report, Kind::Cpu).average, Some(1.0));
         assert_eq!(of(&report, Kind::Cpu).busy, Some(6.0));
+    }
+
+    #[test]
+    fn busy_time_is_the_same_from_minutes_and_from_combined_hours() {
+        let samples: Vec<Sample> = (0..180)
+            .map(|minute_of| {
+                minute(
+                    if minute_of < 60 { minute_of * 8 } else { 30 },
+                    false,
+                    Vec::new(),
+                )
+            })
+            .collect();
+        let hours: Vec<Sample> = samples
+            .chunks(60)
+            .filter_map(crate::combine::combine)
+            .collect();
+        assert_eq!(hours.len(), 3);
+        for kind in [Kind::Cpu, Kind::Memory] {
+            let from_minutes = report(&samples).unwrap();
+            let from_hours = report(&hours).unwrap();
+            assert_eq!(of(&from_minutes, kind).busy, of(&from_hours, kind).busy);
+        }
     }
 
     #[test]

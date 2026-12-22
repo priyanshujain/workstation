@@ -84,6 +84,20 @@ pub struct MachineRow {
     pub unmeasured: Vec<Unmeasured>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub busiest: Option<Busiest>,
+    #[serde(skip_serializing_if = "MinuteRates::is_empty")]
+    pub minute_rates: MinuteRates,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MinuteRates {
+    pub awake_seconds: Vec<f64>,
+    pub cpu_cores: Vec<f64>,
+    pub gpu_share: Vec<f64>,
+    pub memory: Vec<i64>,
+    pub disk_per_second: Vec<i64>,
+    pub network_per_second: Vec<i64>,
+    pub watts: Vec<f64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -125,6 +139,36 @@ pub struct Busiest {
     pub disk_per_second: i64,
     pub network_per_second: i64,
     pub watts: f64,
+}
+
+impl MinuteRates {
+    pub fn is_empty(&self) -> bool {
+        self.awake_seconds.is_empty()
+    }
+
+    pub(crate) fn push(&mut self, awake_seconds: f64, rates: Busiest) {
+        self.awake_seconds.push(awake_seconds);
+        self.cpu_cores.push(rates.cpu_cores);
+        self.gpu_share.push(rates.gpu_share);
+        self.memory.push(rates.memory);
+        self.disk_per_second.push(rates.disk_per_second);
+        self.network_per_second.push(rates.network_per_second);
+        self.watts.push(rates.watts);
+    }
+
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (f64, Busiest)> + '_ {
+        (0..self.awake_seconds.len()).filter_map(|minute| {
+            let rates = Busiest {
+                cpu_cores: *self.cpu_cores.get(minute)?,
+                gpu_share: *self.gpu_share.get(minute)?,
+                memory: *self.memory.get(minute)?,
+                disk_per_second: *self.disk_per_second.get(minute)?,
+                network_per_second: *self.network_per_second.get(minute)?,
+                watts: *self.watts.get(minute)?,
+            };
+            Some((self.awake_seconds[minute], rates))
+        })
+    }
 }
 
 impl Amounts {

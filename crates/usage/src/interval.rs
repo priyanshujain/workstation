@@ -2,7 +2,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Result, ensure};
 
-use crate::row::{Amounts, AppRow, Capacity, MachineRow, Memory, Part, Sample, Unmeasured};
+use crate::row::{
+    Amounts, AppRow, Capacity, MachineRow, Memory, MinuteRates, Part, Sample, Unmeasured,
+};
 use crate::snapshot::{Counters, Group, Process, Snapshot, Transfer};
 
 const IDLE_AFTER_SECONDS: u64 = 300;
@@ -153,6 +155,7 @@ pub fn between(earlier: &Snapshot, now: &Snapshot) -> Result<Sample> {
             ended_groups,
             unmeasured,
             busiest: None,
+            minute_rates: MinuteRates::default(),
         },
         apps,
     })
@@ -290,12 +293,17 @@ fn measured_tools(earlier: &Snapshot, now: &Snapshot) -> BTreeMap<u64, BTreeMap<
         .filter(|(pid, process)| same_process(now, **pid, process).is_none())
         .map(|(_, process)| process)
     {
+        let ended = Use {
+            memory: process.memory / 2,
+            memory_peak: process.memory_peak,
+            ..Use::default()
+        };
         groups
             .entry(process.group)
             .or_default()
             .entry(process.tool.clone())
             .or_default()
-            .memory += process.memory / 2;
+            .add(&ended);
     }
     groups
 }
@@ -575,6 +583,19 @@ mod tests {
         assert_eq!(cpu_seconds(&sample, Part::Tool, Some("cargo")), 35);
         assert_eq!(cpu_seconds(&sample, Part::Tool, Some("zsh")), 0);
         assert_eq!(cpu_seconds(&sample, Part::FinishedCommands, None), 5);
+    }
+
+    #[test]
+    fn a_process_that_ended_keeps_its_memory_peak() {
+        let mut before = at(100, 50);
+        run(&mut before, 10, 5, "cargo", 90, 1, 0);
+        let cargo = before.processes.get_mut(&10).unwrap();
+        cargo.memory = 200;
+        cargo.memory_peak = 500;
+        let sample = between(&before, &at(160, 60)).unwrap();
+        let memory: i64 = sample.apps.iter().map(|row| row.memory).sum();
+        let peak: i64 = sample.apps.iter().map(|row| row.memory_peak).sum();
+        assert_eq!((memory, peak), (100, 500));
     }
 
     #[test]

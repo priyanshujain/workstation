@@ -69,10 +69,12 @@ pub fn combine(samples: &[Sample]) -> Option<Sample> {
             .collect::<BTreeSet<Unmeasured>>()
             .into_iter()
             .collect(),
-        busiest: Some(busiest(samples)),
         ..MachineRow::default()
     };
     for sample in samples {
+        for (awake_seconds, rates) in minute_rates(&sample.machine) {
+            machine.minute_rates.push(awake_seconds, rates);
+        }
         machine.used += sample.machine.used;
         machine.unattributed += sample.machine.unattributed;
         machine.overcounted += sample.machine.overcounted;
@@ -81,24 +83,15 @@ pub fn combine(samples: &[Sample]) -> Option<Sample> {
     Some(Sample { machine, apps })
 }
 
-fn busiest(samples: &[Sample]) -> Busiest {
-    let rates: Vec<Busiest> = samples.iter().map(|s| rate(&s.machine)).collect();
-    let high = |value: fn(&Busiest) -> f64| {
-        let mut values: Vec<f64> = rates.iter().map(value).collect();
-        values.sort_by(f64::total_cmp);
-        values[(values.len() * 95).div_ceil(100) - 1]
-    };
-    Busiest {
-        cpu_cores: high(|r| r.cpu_cores),
-        gpu_share: high(|r| r.gpu_share),
-        memory: high(|r| r.memory as f64) as i64,
-        disk_per_second: high(|r| r.disk_per_second as f64) as i64,
-        network_per_second: high(|r| r.network_per_second as f64) as i64,
-        watts: high(|r| r.watts),
+pub(crate) fn minute_rates(machine: &MachineRow) -> Vec<(f64, Busiest)> {
+    if machine.minute_rates.is_empty() {
+        vec![(machine.awake_seconds, rate(machine))]
+    } else {
+        machine.minute_rates.iter().collect()
     }
 }
 
-pub(crate) fn rate(machine: &MachineRow) -> Busiest {
+fn rate(machine: &MachineRow) -> Busiest {
     if let Some(busiest) = machine.busiest {
         return busiest;
     }
