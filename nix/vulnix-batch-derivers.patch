@@ -1,0 +1,87 @@
+--- a/src/vulnix/nix.py
++++ b/src/vulnix/nix.py
+@@ -9,6 +9,7 @@
+ 
+ _log = logging.getLogger(__name__)
+ STORE_DIR = "/nix/store"
++PATHS_PER_QUERY = 1000
+ 
+ 
+ class DeriverLookupError(RuntimeError):
+@@ -223,6 +224,55 @@
+                 result.append(output.get("path"))
+         return result
+ 
++    def _recorded_deriver_exists(self, info):
++        deriver = info.get("deriver")
++        return bool(deriver) and p.exists(self._host_path(deriver))
++
++    def _valid_derivers(self, paths):
++        """Map each path to the deriver `nix derivation show` would pick.
++
++        Returns None when only a query per path can tell.
++        """
++        found = set()
++        try:
++            for start in range(0, len(paths), PATHS_PER_QUERY):
++                found.update(
++                    self._call_nixlike(
++                        ["nix-store", "-q", "--valid-derivers"]
++                        + paths[start : start + PATHS_PER_QUERY],
++                        log_stderr=False,
++                    ).splitlines()
++                )
++        except subprocess.CalledProcessError:
++            return None
++        derivers = {}
++        for deriver in sorted(found):
++            with open(self._host_path(deriver), encoding="utf-8") as f:
++                outputs = eval(  # pylint: disable=eval-used
++                    f.read(), {"__builtins__": {}, "Derive": lambda *a: a[0]}, {}
++                )
++            for _name, path, *_hash in outputs:
++                if not path:
++                    return None
++                derivers.setdefault(path, deriver)
++        return derivers
++
++    def _update_closure(self, infos, root_output):
++        derivers = self._valid_derivers(
++            [path for path, info in infos if not self._recorded_deriver_exists(info)]
++        )
++        for path, info in infos:
++            if (
++                derivers is None
++                or path == root_output
++                or self._recorded_deriver_exists(info)
++            ):
++                self._update_closure_candidate(
++                    path, info, required=path == root_output
++                )
++            else:
++                self.update(derivers.get(path))
++
+     def _update_closure_candidate(self, outpath, info, required=False):
+         try:
+             candidate = self._find_deriver(
+@@ -259,16 +309,11 @@
+                 # 'nix path-info -r --json' can return two different json
+                 # output format: https://github.com/NixOS/nix/pull/9242
+                 if isinstance(data, dict):
+-                    for outpath, info in data.items():
+-                        self._update_closure_candidate(
+-                            outpath, info, required=outpath == root_output
+-                        )
++                    self._update_closure(list(data.items()), root_output)
+                 elif isinstance(data, list):
+-                    for info in data:
+-                        outpath = info.get("path")
+-                        self._update_closure_candidate(
+-                            outpath, info, required=outpath == root_output
+-                        )
++                    self._update_closure(
++                        [(info.get("path"), info) for info in data], root_output
++                    )
+                 else:
+                     _log.warning("path-info for '%s' returned unexpected json", output)
+         else:
