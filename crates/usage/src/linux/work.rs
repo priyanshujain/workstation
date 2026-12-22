@@ -2,12 +2,16 @@ use crate::row::{AppRow, Part, Sample};
 
 const WORKING_CORES: f64 = 0.05;
 const AGENTS: [&str; 5] = ["agy", "amp", "claude", "codex", "pi"];
-const BUILDS: [&str; 22] = [
+const BUILDS: [&str; 29] = [
+    "Docker build",
     "bazel",
+    "buildkit",
     "buildkitd",
     "bun",
     "cargo",
+    "clang",
     "cmake",
+    "docker",
     "gcc",
     "go",
     "gradle",
@@ -18,12 +22,15 @@ const BUILDS: [&str; 22] = [
     "meson",
     "ninja",
     "nix",
+    "node",
     "npm",
     "pnpm",
     "rustc",
     "tsc",
     "turbo",
     "uv",
+    "vite",
+    "webpack",
     "yarn",
 ];
 
@@ -40,8 +47,9 @@ fn is_work(row: &AppRow) -> bool {
     let name = row.tool.as_deref().unwrap_or(&row.app);
     row.part == Part::FinishedCommands
         || AGENTS.contains(&name)
+        || BUILDS.contains(&name)
         || name
-            .split(['-', '.', ' '])
+            .split(['-', '_', '.', ' '])
             .any(|word| BUILDS.contains(&word))
 }
 
@@ -74,5 +82,8 @@ mod tests {
         assert!(!working("rex", Some("claude"), 2));
         assert!(working("okc-gradle-daemon", None, 30));
         assert!(!working("postgres", None, 30));
+        assert!(working("Docker build", None, 30));
+        assert!(working("Container buildx_buildkit_default", None, 30));
+        assert!(!working("Container bertopia-build-cache", None, 30));
     }
 }
