@@ -3,8 +3,12 @@ mod collector;
 mod combine;
 mod history;
 mod interval;
+#[cfg(target_os = "linux")]
+mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod program;
 mod recording;
 mod report;
 mod row;
