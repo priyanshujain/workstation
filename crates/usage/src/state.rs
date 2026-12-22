@@ -20,7 +20,7 @@ pub fn load(path: &Path) -> Option<State> {
 }
 
 pub fn save(path: &Path, state: &State) -> Result<()> {
-    let contents = postcard::to_extend(state, layout_fingerprint().to_vec())?;
+    let contents = [&layout_fingerprint()[..], &postcard::to_stdvec(state)?].concat();
     let partial = path.with_extension("partial");
     std::fs::write(&partial, contents)
         .and_then(|()| std::fs::rename(&partial, path))

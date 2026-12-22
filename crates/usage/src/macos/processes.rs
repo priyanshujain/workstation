@@ -94,12 +94,15 @@ pub fn processes(known: Option<&Snapshot>) -> Result<BTreeMap<u32, Process>> {
 
 fn process(pid: c_int, earlier: Option<&Process>) -> Option<Process> {
     let short: ShortInfo = info(pid, SHORT_INFO)?;
-    let coalition: CoalitionInfo = info(pid, COALITION_INFO)?;
     let used = rusage(pid)?;
     let started_ns = ticks_to_ns(used.started);
     let command = short.command();
-    let unchanged =
-        earlier.filter(|earlier| earlier.started_ns == started_ns && earlier.command == command);
+    let same_process = earlier.filter(|earlier| earlier.started_ns == started_ns);
+    let group = match same_process {
+        Some(earlier) => earlier.group,
+        None => info::<CoalitionInfo>(pid, COALITION_INFO)?.resource,
+    };
+    let unchanged = same_process.filter(|earlier| earlier.command == command);
     let program = match unchanged {
         Some(earlier) => earlier.program.clone(),
         None => program(pid).unwrap_or_else(|| Program {
@@ -111,7 +114,7 @@ fn process(pid: c_int, earlier: Option<&Process>) -> Option<Process> {
         started_ns,
         parent: short.parent,
         process_group: short.process_group,
-        group: coalition.resource,
+        group,
         command,
         program,
         tool: None,
