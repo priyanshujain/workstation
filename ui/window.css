@@ -299,6 +299,21 @@ h2 .count { font-weight: 400; color: var(--muted); }
 .run .value { min-width: 104px; font-variant-numeric: tabular-nums; }
 .run .duration { min-width: 56px; }
 
+.segmented { display: flex; flex-wrap: wrap; gap: 6px; margin-block: 6px 10px; }
+.pill[aria-pressed='true'] { color: #fff; background: var(--accent); }
+.resources .note { margin-top: 0; justify-content: flex-start; }
+.resource { padding: 10px 0; border-bottom: 0.5px solid var(--hairline); }
+.meter { margin: 6px 0; }
+[data-slot='busy'] { background: var(--kind-first); opacity: 0.4; }
+.meter span { min-width: 0; }
+.recorder { display: flex; align-items: center; gap: 10px; min-height: 48px; }
+.recorder input { flex: 1; min-width: 0; height: 28px; padding: 0 10px; border-radius: 8px; background: var(--control); -webkit-user-select: text; user-select: text; cursor: text; }
+.recorder input:focus-visible { box-shadow: var(--ring); }
+.recorder + .message + .card, .recorder + .card { margin-top: 10px; }
+.recording + .recording { border-top: 0.5px solid var(--hairline); }
+.recording-detail { padding: 0 0 8px 12px; }
+.recording-detail .row { border-top: 0.5px solid var(--hairline); }
+
 .arrangement-card { display: grid; place-items: center; padding: 22px; }
 .arrangement { position: relative; width: min(100%, calc(150px * var(--ratio))); aspect-ratio: var(--ratio); }
 .screen { position: absolute; display: grid; place-items: center; overflow: hidden; border-radius: 5px; background: linear-gradient(155deg, #3c78d8, #6c52c8 60%, #8e4fb8); box-shadow: inset 0 0 0 1px #00000040, 0 1px 3px #0000004d; }

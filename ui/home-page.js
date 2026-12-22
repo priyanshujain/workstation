@@ -15,6 +15,7 @@ const KIND_LOOKS = {
   permission: ['lock', 'gray'],
   late: ['clock', 'orange'],
   update: ['updates', 'blue'],
+  waste: ['resources', 'indigo'],
 }
 
 const attentionFailed = (problem) => [{ urgent: true, title: 'Home is unavailable', detail: String(problem), action: '', page: 'home', kind: 'failed' }]
