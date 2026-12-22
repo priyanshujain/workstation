@@ -85,7 +85,10 @@ fn fetch(mut request: Value) -> Result<Vec<Vulnerability>> {
 
 fn java_version(version: &str) -> String {
     let dotted = version.replace(['-', '_'], ".");
-    match dotted.strip_prefix("1.8.0.") {
+    let java_8 = dotted
+        .strip_prefix("1.8.0.")
+        .or_else(|| dotted.strip_prefix("1.8."));
+    match java_8 {
         Some(update) => format!("8.0.{update}"),
         None => dotted,
     }
@@ -98,18 +101,26 @@ fn with_java_versions(mut vulnerability: Vulnerability) -> Vulnerability {
         .flat_map(|affected| &mut affected.ranges)
         .flat_map(|range| &mut range.events);
     for event in events {
-        for version in [
-            &mut event.introduced,
-            &mut event.fixed,
-            &mut event.last_affected,
-        ]
-        .into_iter()
-        .flatten()
+        for version in [&mut event.introduced, &mut event.last_affected]
+            .into_iter()
+            .flatten()
         {
-            *version = java_version(version);
+            *version = java_version(bitnami_build(version).unwrap_or(version));
+        }
+        if let Some(fixed) = &mut event.fixed {
+            *fixed = match bitnami_build(fixed) {
+                Some(release) => format!("{}.1", java_version(release)),
+                None => java_version(fixed),
+            };
         }
     }
     vulnerability
+}
+
+fn bitnami_build(version: &str) -> Option<&str> {
+    let (rest, _revision) = version.rsplit_once('-')?;
+    let (release, _build) = rest.rsplit_once('-')?;
+    Some(release)
 }
 
 fn is_affected(vulnerability: &Vulnerability, version: &str) -> bool {
@@ -190,5 +201,36 @@ fn upstream(version: &str) -> String {
     match version.rsplit_once('-') {
         Some((release, build)) if build.chars().all(|c| c.is_ascii_digit()) => release.to_string(),
         _ => version.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_bitnami_build_number_is_not_a_java_patch_release() {
+        let vulnerability: Vulnerability = serde_json::from_value(json!({
+            "id": "BIT-java-2026-114820",
+            "affected": [{ "ranges": [
+                { "events": [
+                    { "introduced": "21.0.0" }, { "fixed": "21.0.13-1115-0" },
+                    { "introduced": "21.0.13-25-0" }, { "fixed": "21.0.13-35-0" }
+                ] },
+                { "events": [
+                    { "introduced": "21.0.13-11-0" }, { "last_affected": "21.0.13-11-0" }
+                ] }
+            ] }]
+        }))
+        .unwrap();
+        let vulnerability = with_java_versions(vulnerability);
+        assert!(is_affected(&vulnerability, "21.0.13"));
+        assert!(is_affected(&vulnerability, "21.0.13.0.2"));
+        assert!(!is_affected(&vulnerability, "21.0.13.1"));
+        assert_eq!(java_version("1.8.0_513"), java_version("1.8.513"));
+        assert_eq!(
+            finding(vulnerability, "21.0.13").fixed.as_deref(),
+            Some("21.0.13.1")
+        );
     }
 }

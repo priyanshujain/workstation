@@ -184,7 +184,7 @@ fn version_in(line: &str) -> Option<String> {
         .find(|word| word.starts_with(|c: char| c.is_ascii_digit()))
         .map(|word| {
             word.chars()
-                .take_while(|c| c.is_ascii_digit() || *c == '.')
+                .take_while(|c| c.is_ascii_digit() || matches!(c, '.' | '_'))
                 .collect::<String>()
                 .trim_end_matches('.')
                 .to_string()
