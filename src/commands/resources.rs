@@ -11,11 +11,14 @@ const GIB: f64 = (1u64 << 30) as f64;
 pub fn show(period: Period) -> Result<()> {
     let found = resources::read(period)?;
     if let Some(failure) = &found.failure {
-        println!("Collection failed: {failure}\n");
+        println!("Collection failed: {}\n", printable(failure));
     }
     if found.latest.is_none() {
         println!("This machine records no usage yet.");
         return Ok(());
+    }
+    if let Some(problem) = &found.recordings_problem {
+        println!("Recordings are unavailable: {}\n", printable(problem));
     }
     let Some(report) = &found.report else {
         println!("Nothing was recorded in this period.");
@@ -29,12 +32,15 @@ pub fn show(period: Period) -> Result<()> {
 
 pub fn start(name: &str) -> Result<()> {
     resources::start_recording(name)?;
-    println!("Recording \"{name}\". Stop it with: wsctl resources stop");
+    println!(
+        "Recording \"{}\". Stop it with: wsctl resources stop",
+        printable(name.trim())
+    );
     Ok(())
 }
 
 pub fn stop() -> Result<()> {
-    let name = resources::stop_recording()?;
+    let name = printable(&resources::stop_recording()?);
     println!("Stopped \"{name}\". Its last minute arrives within a minute.");
     println!("Read it with: wsctl resources recordings \"{name}\"");
     Ok(())
@@ -47,7 +53,7 @@ pub fn recordings(name: Option<&str>) -> Result<()> {
             println!("No recordings. Start one with: wsctl resources start <name>");
         }
         for recording in &recordings {
-            println!("{:<24} {}", recording.name, state(recording));
+            println!("{:<24} {}", printable(&recording.name), state(recording));
         }
         return Ok(());
     };
@@ -55,7 +61,7 @@ pub fn recordings(name: Option<&str>) -> Result<()> {
         .iter()
         .find(|recording| recording.name == name)
         .with_context(|| format!("there is no recording named \"{name}\""))?;
-    println!("{name}: {}", state(recording));
+    println!("{}: {}", printable(name), state(recording));
     match &recording.report {
         Some(report) => print_recording(report),
         None => println!("No samples cover it. Minute samples are kept for 2 days."),
@@ -126,6 +132,10 @@ fn resource_row(resource: &Resource) -> Vec<String> {
         Some(value) => quantity(kind, value),
         None => "not measured".into(),
     };
+    let busy_time = |value: Option<f64>| match (value, resource.average) {
+        (None, Some(_)) => "no active time".into(),
+        _ => shown(value),
+    };
     let mut average = shown(resource.average);
     if resource.apps_only && resource.average.is_some() {
         average.push_str(" (apps)");
@@ -140,9 +150,9 @@ fn resource_row(resource: &Resource) -> Vec<String> {
             .capacity
             .map_or_else(|| "no fixed limit".into(), |value| quantity(kind, value)),
         average,
-        shown(resource.busy),
+        busy_time(resource.busy),
         if fixed {
-            shown(resource.left)
+            busy_time(resource.left)
         } else {
             "-".into()
         },
@@ -226,6 +236,10 @@ fn top(
 
 fn print_idle(report: &Report) {
     println!();
+    if !report.idle_known {
+        println!("Idle use: idle time was not measured in this period.");
+        return;
+    }
     if report.idle_seconds <= 0.0 {
         println!("Idle use: no idle time in this period.");
         return;
@@ -281,6 +295,12 @@ fn print_recording(report: &RecordingReport) {
         ram(peaks.memory_left),
         peaks.gpu_share_left * 100.0,
     );
+    if let Some(from) = report.covers_from {
+        println!(
+            "Minute samples cover only the last {} of this recording.\n",
+            length((report.during.to - from) as f64)
+        );
+    }
     if !report.has_before {
         println!("No samples from the 10 minutes before, so there is no change to show.\n");
     }
@@ -302,14 +322,15 @@ fn print_recording(report: &RecordingReport) {
                 format!("{:.2}", app.used.cpu_cores),
                 app.cpu_cores_change
                     .map_or_else(String::new, |change| format!("{change:+.2}")),
-                ram(app.used.memory_peak),
+                ram(app.used.memory),
                 app.memory_change.map_or_else(String::new, ram_change),
+                ram(app.used.memory_peak),
                 format!("{:.1}%", app.used.gpu_share * 100.0),
             ]
         })
         .collect();
     table::print(
-        &["App", "Cores", "Change", "Memory peak", "Change", "GPU"],
+        &["App", "Cores", "Change", "Memory", "Change", "Peak", "GPU"],
         &rows,
     );
 }
@@ -325,9 +346,13 @@ fn length(seconds: f64) -> String {
 
 fn label(app: &AppUse) -> String {
     match &app.context {
-        Some(context) => format!("{} ({context})", app.name),
-        None => app.name.clone(),
+        Some(context) => printable(&format!("{} ({context})", app.name)),
+        None => printable(&app.name),
     }
+}
+
+fn printable(text: &str) -> String {
+    text.chars().filter(|c| !c.is_control()).collect()
 }
 
 fn title(kind: Kind) -> &'static str {
