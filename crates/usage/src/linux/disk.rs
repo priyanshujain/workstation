@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::units::SliceDisk;
 use crate::interval::share;
-use crate::snapshot::{Group, Process, Snapshot, Transfer};
+use crate::snapshot::{DiskAhead, Group, Process, Snapshot, Transfer};
 
 const LEAST_ENDED_CPU_NS: u64 = 50_000_000;
 
@@ -60,7 +60,7 @@ pub fn credit_slices(
     disk_grown: &BTreeMap<u64, Transfer>,
     by_processes: &BTreeMap<u64, Transfer>,
     known: Option<&Snapshot>,
-) -> BTreeMap<u64, Transfer> {
+) -> BTreeMap<u64, DiskAhead> {
     let Some(known) = known else {
         return BTreeMap::new();
     };
@@ -81,12 +81,18 @@ pub fn credit_slices(
         let (grown, inside) = (&slice.grown, &slice.grown_inside);
         let read = settle(
             grown.received.saturating_sub(inside.received),
-            ahead.received,
+            Ahead {
+                last_minute: ahead.last_minute.received,
+                minute_before: ahead.minute_before.received,
+            },
             &claims(|moved| moved.received),
         );
         let written = settle(
             grown.sent.saturating_sub(inside.sent),
-            ahead.sent,
+            Ahead {
+                last_minute: ahead.last_minute.sent,
+                minute_before: ahead.minute_before.sent,
+            },
             &claims(|moved| moved.sent),
         );
         for (index, id) in slice.units.iter().enumerate() {
@@ -103,9 +109,15 @@ pub fn credit_slices(
         }
         ahead_now.insert(
             slice.slice,
-            Transfer {
-                received: read.ahead,
-                sent: written.ahead,
+            DiskAhead {
+                last_minute: Transfer {
+                    received: read.ahead.last_minute,
+                    sent: written.ahead.last_minute,
+                },
+                minute_before: Transfer {
+                    received: read.ahead.minute_before,
+                    sent: written.ahead.minute_before,
+                },
             },
         );
     }
@@ -120,12 +132,20 @@ struct Claim {
 struct Settled {
     shares: Vec<u64>,
     unnamed: u64,
-    ahead: u64,
+    ahead: Ahead,
 }
 
-fn settle(on_disk: u64, ahead_before: u64, claims: &[Claim]) -> Settled {
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+struct Ahead {
+    last_minute: u64,
+    minute_before: u64,
+}
+
+fn settle(on_disk: u64, before: Ahead, claims: &[Claim]) -> Settled {
     let named: u64 = claims.iter().map(|claim| claim.named).sum();
-    let remainder = on_disk.saturating_sub(named + ahead_before);
+    let after_oldest = on_disk.saturating_sub(before.minute_before);
+    let after_pending = after_oldest.saturating_sub(before.last_minute);
+    let remainder = after_pending.saturating_sub(named);
     let missing = |claim: &Claim| claim.processes.saturating_sub(claim.named);
     let all_missing: u64 = claims.iter().map(missing).sum();
     let shares: Vec<u64> = claims
@@ -135,7 +155,10 @@ fn settle(on_disk: u64, ahead_before: u64, claims: &[Claim]) -> Settled {
     Settled {
         unnamed: remainder - shares.iter().sum::<u64>(),
         shares,
-        ahead: named.saturating_sub(on_disk),
+        ahead: Ahead {
+            last_minute: named.saturating_sub(after_pending),
+            minute_before: before.last_minute.saturating_sub(after_oldest),
+        },
     }
 }
 
@@ -191,30 +214,54 @@ mod tests {
         }
     }
 
-    fn settled(on_disk: u64, ahead: u64, claims: &[(u64, u64)]) -> (Vec<u64>, u64, u64) {
+    fn settled(on_disk: u64, before: Ahead, claims: &[(u64, u64)]) -> Settled {
         let claims: Vec<Claim> = claims
             .iter()
             .map(|&(named, processes)| Claim { named, processes })
             .collect();
-        let settled = settle(on_disk, ahead, &claims);
-        (settled.shares, settled.unnamed, settled.ahead)
+        settle(on_disk, before, &claims)
+    }
+
+    fn ended_jobs(minutes: &[(u64, u64)]) -> Vec<u64> {
+        let mut ahead = Ahead::default();
+        minutes
+            .iter()
+            .map(|&(named, on_disk)| {
+                let settled = settled(on_disk, ahead, &[(named, named)]);
+                ahead = settled.ahead;
+                settled.unnamed
+            })
+            .collect()
     }
 
     #[test]
-    fn writes_that_reach_the_disk_a_minute_later_are_not_ended_jobs() {
-        assert_eq!(settled(0, 0, &[(100, 100)]), (vec![0], 0, 100));
-        assert_eq!(settled(100, 100, &[(0, 0)]), (vec![0], 0, 0));
-        assert_eq!(settled(430, 0, &[(30, 30)]), (vec![0], 400, 0));
+    fn a_long_burst_that_reaches_the_disk_late_is_not_an_ended_job() {
+        assert_eq!(ended_jobs(&[(100, 0), (0, 100)]), [0, 0]);
+        assert_eq!(ended_jobs(&[(911, 66), (1228, 1159), (0, 914)]), [0, 0, 0]);
+        assert_eq!(
+            ended_jobs(&[(911, 66), (1228, 1159), (0, 1000)]),
+            [0, 0, 86]
+        );
+    }
+
+    #[test]
+    fn writes_that_never_reach_the_disk_stop_hiding_ended_jobs_after_two_minutes() {
+        assert_eq!(
+            ended_jobs(&[(500, 0), (0, 0), (0, 0), (0, 400)]),
+            [0, 0, 0, 400]
+        );
+        assert_eq!(ended_jobs(&[(30, 430)]), [400]);
     }
 
     #[test]
     fn services_share_only_what_reached_the_disk_without_a_name() {
-        assert_eq!(settled(60, 0, &[(0, 90), (0, 30)]), (vec![45, 15], 0, 0));
-        assert_eq!(
-            settled(200, 0, &[(100, 160), (20, 0)]),
-            (vec![60, 0], 20, 0)
-        );
-        assert_eq!(settled(100, 0, &[(100, 700)]), (vec![0], 0, 0));
+        let shares = |on_disk, claims: &[(u64, u64)]| {
+            let settled = settled(on_disk, Ahead::default(), claims);
+            (settled.shares, settled.unnamed)
+        };
+        assert_eq!(shares(60, &[(0, 90), (0, 30)]), (vec![45, 15], 0));
+        assert_eq!(shares(200, &[(100, 160), (20, 0)]), (vec![60, 0], 20));
+        assert_eq!(shares(100, &[(100, 700)]), (vec![0], 0));
     }
 
     #[test]

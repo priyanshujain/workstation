@@ -18,8 +18,14 @@ pub struct Snapshot {
     pub gpu_clients: BTreeMap<u64, GpuClient>,
     pub last_input: Option<i64>,
     pub enclosing: BTreeMap<u64, Counters>,
-    pub disk_ahead: BTreeMap<u64, Transfer>,
+    pub disk_ahead: BTreeMap<u64, DiskAhead>,
     pub unmeasured: Vec<Unmeasured>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct DiskAhead {
+    pub last_minute: Transfer,
+    pub minute_before: Transfer,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
