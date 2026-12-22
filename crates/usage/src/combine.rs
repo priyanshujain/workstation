@@ -98,7 +98,7 @@ fn busiest(samples: &[Sample]) -> Busiest {
     }
 }
 
-fn rate(machine: &MachineRow) -> Busiest {
+pub(crate) fn rate(machine: &MachineRow) -> Busiest {
     if let Some(busiest) = machine.busiest {
         return busiest;
     }
