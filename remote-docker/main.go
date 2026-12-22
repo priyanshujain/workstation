@@ -4,8 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"crypto/sha1"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -87,13 +85,7 @@ func main() {
 	os.Setenv("MUTAGEN_DISABLE_AUTOSTART", "1")
 	go superviseFileSync()
 	go superviseTunnel()
-	go func() {
-		waitForFileSync()
-		for {
-			dropStaleMirrors()
-			time.Sleep(10 * time.Minute)
-		}
-	}()
+	go superviseMirrors()
 	log.Fatal(http.Serve(listener, http.HandlerFunc(serve)))
 }
 
@@ -117,14 +109,6 @@ func superviseFileSync() {
 		daemon.Stderr = os.Stderr
 		log.Print("file sync ended: ", daemon.Run())
 		time.Sleep(time.Second)
-	}
-}
-
-func waitForFileSync() {
-	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(200 * time.Millisecond) {
-		if exec.Command("mutagen", "sync", "list").Run() == nil {
-			return
-		}
 	}
 }
 
@@ -160,9 +144,10 @@ func watchContainers(ctx context.Context) {
 	for ctx.Err() == nil {
 		syncPorts()
 		request, _ := http.NewRequestWithContext(ctx, http.MethodGet,
-			`http://docker/events?filters={"type":["container"],"event":["start","die"]}`, nil)
+			`http://docker/events?filters={"type":["container"],"event":["start","die","destroy"]}`, nil)
 		response, err := upstream.Do(request)
 		if err == nil {
+			wakeSettler()
 			events := json.NewDecoder(response.Body)
 			for {
 				var event json.RawMessage
@@ -170,6 +155,7 @@ func watchContainers(ctx context.Context) {
 					break
 				}
 				syncPorts()
+				wakeSettler()
 			}
 			response.Body.Close()
 		}
@@ -278,13 +264,23 @@ func serve(w http.ResponseWriter, r *http.Request) {
 	started := false
 	if r.Method == http.MethodPost {
 		if createPath.MatchString(r.URL.Path) {
-			if err := rewriteCreate(r); err != nil {
+			release, err := rewriteCreate(r)
+			if err != nil {
 				fail(w, http.StatusInternalServerError, err)
 				return
 			}
+			defer release()
 		} else if match := usePath.FindStringSubmatch(r.URL.Path); match != nil {
-			flushContainer(match[2])
 			started = match[3] != "exec"
+			release, err := resumeMirrors(match[2])
+			if err == nil {
+				defer release()
+			} else if started {
+				fail(w, http.StatusInternalServerError, err)
+				return
+			} else {
+				log.Print(err)
+			}
 		}
 	}
 	up, err := dialUpstream()
@@ -411,10 +407,11 @@ func projectRoot(path string) string {
 	return path
 }
 
-func rewriteCreate(r *http.Request) error {
+func rewriteCreate(r *http.Request) (func(), error) {
+	nothing := func() {}
 	raw, err := io.ReadAll(r.Body)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	setBody := func(content []byte) {
 		r.Body = io.NopCloser(bytes.NewReader(content))
@@ -426,7 +423,7 @@ func rewriteCreate(r *http.Request) error {
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.UseNumber()
 	if decoder.Decode(&body) != nil {
-		return nil
+		return nothing, nil
 	}
 	hostConfig, _ := body["HostConfig"].(map[string]any)
 	if hostConfig == nil {
@@ -451,7 +448,7 @@ func rewriteCreate(r *http.Request) error {
 		}
 		if !exists(source) {
 			if err := os.MkdirAll(source, 0o755); err != nil {
-				return err
+				return nil, err
 			}
 		}
 		roots[placed.syncLocal] = placed.syncRemote
@@ -478,7 +475,7 @@ func rewriteCreate(r *http.Request) error {
 				continue
 			}
 			if err := os.MkdirAll(source, 0o755); err != nil {
-				return err
+				return nil, err
 			}
 		}
 		roots[placed.syncLocal] = placed.syncRemote
@@ -504,15 +501,17 @@ func rewriteCreate(r *http.Request) error {
 		}
 		hostConfig["ExtraHosts"] = append(hosts, hostName+":"+address)
 	}
-	if err := mirrorAll(roots, true); err != nil {
-		return err
+	release, err := createMirrors(roots)
+	if err != nil {
+		return nil, err
 	}
 	content, err := json.Marshal(body)
 	if err != nil {
-		return err
+		release()
+		return nil, err
 	}
 	setBody(content)
-	return nil
+	return release, nil
 }
 
 func isDockerSocket(path string) bool {
@@ -527,106 +526,6 @@ func isSocket(path string) bool {
 func exists(path string) bool {
 	_, err := os.Lstat(path)
 	return err == nil
-}
-
-func flushContainer(id string) {
-	var container struct {
-		Mounts []struct{ Type, Source string }
-	}
-	if getJSON("/containers/"+id+"/json", &container) != nil {
-		return
-	}
-	roots := map[string]string{}
-	for _, mount := range container.Mounts {
-		if mount.Type != "bind" {
-			continue
-		}
-		if local, mirrored := strings.CutPrefix(mount.Source, mirrorPrefix); mirrored {
-			roots[local] = mount.Source
-		} else if strings.HasPrefix(mount.Source, home+"/") {
-			root := projectRoot(mount.Source)
-			roots[root] = root
-		}
-	}
-	mirrorAll(roots, false)
-}
-
-func mirrorAll(roots map[string]string, create bool) error {
-	if len(roots) == 0 {
-		return nil
-	}
-	waitForFileSync()
-	failures := make(chan error, len(roots))
-	for local, remote := range roots {
-		go func() { failures <- mirror(local, remote, create) }()
-	}
-	var first error
-	for range roots {
-		if err := <-failures; err != nil && first == nil {
-			first = err
-		}
-	}
-	return first
-}
-
-var sessionLocks sync.Map
-
-func mirror(local, remote string, create bool) error {
-	sum := sha1.Sum([]byte(local))
-	name := remoteHost + "-" + hex.EncodeToString(sum[:])[:12]
-	lock, _ := sessionLocks.LoadOrStore(name, &sync.Mutex{})
-	lock.(*sync.Mutex).Lock()
-	defer lock.(*sync.Mutex).Unlock()
-	if exec.Command("mutagen", "sync", "list", name).Run() != nil {
-		if !create {
-			return nil
-		}
-		parent := remote
-		if info, err := os.Stat(local); err != nil || !info.IsDir() {
-			parent = filepath.Dir(remote)
-		}
-		if err := run("ssh", remoteHost, "mkdir -p '"+strings.ReplaceAll(parent, "'", `'\''`)+"'"); err != nil {
-			return err
-		}
-		if err := run("mutagen", "sync", "create", "--name", name, "--label", "docker-project=true",
-			"--sync-mode", "two-way-resolved", "--default-file-mode", "0644", "--default-directory-mode", "0755",
-			local, remoteHost+":"+remote); err != nil {
-			return err
-		}
-	}
-	return run("mutagen", "sync", "flush", name)
-}
-
-func dropStaleMirrors() {
-	output, err := exec.Command("mutagen", "sync", "list", "--label-selector", "docker-project=true",
-		"--template", `{{range .}}{{.Name}}{{"\t"}}{{.Alpha.Path}}{{"\t"}}{{.Beta.Path}}{{"\n"}}{{end}}`).Output()
-	if err != nil {
-		return
-	}
-	for _, line := range strings.Split(string(output), "\n") {
-		fields := strings.Split(line, "\t")
-		if len(fields) != 3 || !strings.HasPrefix(fields[0], remoteHost+"-") ||
-			(exists(fields[1]) && !isSocket(fields[1])) {
-			continue
-		}
-		if err := run("mutagen", "sync", "terminate", fields[0]); err != nil {
-			log.Print(err)
-			continue
-		}
-		if copy := fields[2]; strings.HasPrefix(copy, mirrorPrefix+"/") && filepath.Clean(copy) == copy {
-			if err := run("ssh", remoteHost, "rm -rf '"+strings.ReplaceAll(copy, "'", `'\''`)+"'"); err != nil {
-				log.Print(err)
-			}
-		}
-	}
-}
-
-func run(name string, args ...string) error {
-	output, err := exec.Command(name, args...).CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("%s %s: %v: %s", name, strings.Join(args, " "), err, strings.TrimSpace(string(output)))
-	}
-	return nil
 }
 
 var (
