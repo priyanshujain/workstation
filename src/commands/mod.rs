@@ -21,6 +21,7 @@ pub mod packages;
 pub mod permissions;
 pub mod pins;
 pub mod projects;
+pub mod resources;
 pub mod self_cmd;
 pub mod serve;
 pub mod share;
