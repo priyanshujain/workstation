@@ -434,7 +434,7 @@ fn moved<K: Ord>(earlier: &BTreeMap<K, Transfer>, now: &BTreeMap<K, Transfer>) -
     total
 }
 
-fn share(amount: u64, part: u64, whole: u64) -> u64 {
+pub(crate) fn share(amount: u64, part: u64, whole: u64) -> u64 {
     if whole == 0 {
         return 0;
     }

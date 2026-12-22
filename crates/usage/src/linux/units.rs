@@ -116,7 +116,9 @@ impl Units {
         if name.ends_with(".slice") || name.starts_with("user@") {
             return self.enclose(path, id, cpu_ns, disk, &name, known);
         }
-        self.disk_grown.insert(id, grown_disk(known, id, raw));
+        if disk.is_some() {
+            self.disk_grown.insert(id, grown_disk(known, id, raw));
+        }
         self.unit(path, id, cpu_ns, &name, known);
         Visited {
             cpu_ns,

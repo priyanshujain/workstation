@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::units::SliceDisk;
+use crate::interval::share;
 use crate::snapshot::{Group, Process, Snapshot, Transfer};
 
 const LEAST_ENDED_CPU_NS: u64 = 50_000_000;
@@ -10,9 +11,9 @@ pub fn credit(
     processes: &mut BTreeMap<u32, Process>,
     disk_grown: &BTreeMap<u64, Transfer>,
     known: Option<&Snapshot>,
-) {
+) -> BTreeMap<u64, Transfer> {
     let Some(known) = known else {
-        return;
+        return BTreeMap::new();
     };
     let already_counted = reaped_by_the_living(processes, known);
     let mut by_processes: BTreeMap<u64, Transfer> = BTreeMap::new();
@@ -40,20 +41,24 @@ pub fn credit(
         unit.received += read;
         unit.sent += written;
     }
-    for (id, by_unit) in disk_grown {
-        let Some(group) = groups.get_mut(id) else {
-            continue;
-        };
+    for (id, group) in groups {
         let total = known.groups.get(id).map(|g| g.counters).unwrap_or_default();
-        let by_processes = by_processes.get(id).copied().unwrap_or_default();
-        group.counters.disk_read = total.disk_read + by_unit.received.max(by_processes.received);
-        group.counters.disk_written = total.disk_written + by_unit.sent.max(by_processes.sent);
+        let grown = disk_grown
+            .get(id)
+            .or_else(|| by_processes.get(id))
+            .copied()
+            .unwrap_or_default();
+        group.counters.disk_read = total.disk_read + grown.received;
+        group.counters.disk_written = total.disk_written + grown.sent;
     }
+    by_processes
 }
 
-pub fn credit_ended_jobs(
+pub fn credit_slices(
     groups: &mut BTreeMap<u64, Group>,
     slices: &[SliceDisk],
+    disk_grown: &BTreeMap<u64, Transfer>,
+    by_processes: &BTreeMap<u64, Transfer>,
     known: Option<&Snapshot>,
 ) -> BTreeMap<u64, Transfer> {
     let Some(known) = known else {
@@ -61,46 +66,77 @@ pub fn credit_ended_jobs(
     };
     let mut ahead_now = BTreeMap::new();
     for slice in slices {
-        let mut named = slice.grown_inside;
-        for id in &slice.units {
-            let before = known.groups.get(id).map(|g| g.counters).unwrap_or_default();
-            if let Some(group) = groups.get(id) {
-                named.received += group.counters.disk_read.saturating_sub(before.disk_read);
-                named.sent += group
-                    .counters
-                    .disk_written
-                    .saturating_sub(before.disk_written);
+        let earlier = known.disk_ahead.get(&slice.slice);
+        let ahead = earlier.copied().unwrap_or_default();
+        let claims = |amount: fn(&Transfer) -> u64| -> Vec<Claim> {
+            let of = |id: &u64| {
+                let processes = by_processes.get(id).map_or(0, amount);
+                Claim {
+                    named: disk_grown.get(id).map_or(processes, amount),
+                    processes,
+                }
+            };
+            slice.units.iter().map(of).collect()
+        };
+        let (grown, inside) = (&slice.grown, &slice.grown_inside);
+        let read = settle(
+            grown.received.saturating_sub(inside.received),
+            ahead.received,
+            &claims(|moved| moved.received),
+        );
+        let written = settle(
+            grown.sent.saturating_sub(inside.sent),
+            ahead.sent,
+            &claims(|moved| moved.sent),
+        );
+        for (index, id) in slice.units.iter().enumerate() {
+            if let Some(group) = groups.get_mut(id) {
+                group.counters.disk_read += read.shares[index];
+                group.counters.disk_written += written.shares[index];
             }
         }
-        let ahead = known
-            .disk_ahead
-            .get(&slice.slice)
-            .copied()
-            .unwrap_or_default();
-        let (read, read_ahead) = ended(slice.grown.received, named.received, ahead.received);
-        let (written, written_ahead) = ended(slice.grown.sent, named.sent, ahead.sent);
         if slice.ended_cpu_ns >= LEAST_ENDED_CPU_NS
             && let Some(group) = groups.get_mut(&slice.ended_jobs)
         {
-            group.counters.disk_read += read;
-            group.counters.disk_written += written;
+            group.counters.disk_read += read.unnamed;
+            group.counters.disk_written += written.unnamed;
         }
         ahead_now.insert(
             slice.slice,
             Transfer {
-                received: read_ahead,
-                sent: written_ahead,
+                received: read.ahead,
+                sent: written.ahead,
             },
         );
     }
     ahead_now
 }
 
-fn ended(on_disk: u64, named: u64, ahead_before: u64) -> (u64, u64) {
-    (
-        on_disk.saturating_sub(named + ahead_before),
-        named.saturating_sub(on_disk),
-    )
+struct Claim {
+    named: u64,
+    processes: u64,
+}
+
+struct Settled {
+    shares: Vec<u64>,
+    unnamed: u64,
+    ahead: u64,
+}
+
+fn settle(on_disk: u64, ahead_before: u64, claims: &[Claim]) -> Settled {
+    let named: u64 = claims.iter().map(|claim| claim.named).sum();
+    let remainder = on_disk.saturating_sub(named + ahead_before);
+    let missing = |claim: &Claim| claim.processes.saturating_sub(claim.named);
+    let all_missing: u64 = claims.iter().map(missing).sum();
+    let shares: Vec<u64> = claims
+        .iter()
+        .map(|claim| share(remainder.min(all_missing), missing(claim), all_missing))
+        .collect();
+    Settled {
+        unnamed: remainder - shares.iter().sum::<u64>(),
+        shares,
+        ahead: named.saturating_sub(on_disk),
+    }
 }
 
 fn reaped_by_the_living(
@@ -155,11 +191,30 @@ mod tests {
         }
     }
 
+    fn settled(on_disk: u64, ahead: u64, claims: &[(u64, u64)]) -> (Vec<u64>, u64, u64) {
+        let claims: Vec<Claim> = claims
+            .iter()
+            .map(|&(named, processes)| Claim { named, processes })
+            .collect();
+        let settled = settle(on_disk, ahead, &claims);
+        (settled.shares, settled.unnamed, settled.ahead)
+    }
+
     #[test]
     fn writes_that_reach_the_disk_a_minute_later_are_not_ended_jobs() {
-        assert_eq!(ended(0, 100, 0), (0, 100));
-        assert_eq!(ended(100, 0, 100), (0, 0));
-        assert_eq!(ended(430, 30, 0), (400, 0));
+        assert_eq!(settled(0, 0, &[(100, 100)]), (vec![0], 0, 100));
+        assert_eq!(settled(100, 100, &[(0, 0)]), (vec![0], 0, 0));
+        assert_eq!(settled(430, 0, &[(30, 30)]), (vec![0], 400, 0));
+    }
+
+    #[test]
+    fn services_share_only_what_reached_the_disk_without_a_name() {
+        assert_eq!(settled(60, 0, &[(0, 90), (0, 30)]), (vec![45, 15], 0, 0));
+        assert_eq!(
+            settled(200, 0, &[(100, 160), (20, 0)]),
+            (vec![60, 0], 20, 0)
+        );
+        assert_eq!(settled(100, 0, &[(100, 700)]), (vec![0], 0, 0));
     }
 
     #[test]
@@ -170,13 +225,10 @@ mod tests {
         let mut groups: BTreeMap<u64, Group> = [(7, Group::default())].into();
         let mut processes: BTreeMap<u32, Process> =
             [(10, writer(1, 165)), (12, writer(10, 5))].into();
-        let by_unit = |sent| [(7, Transfer { received: 0, sent })].into();
-        credit(&mut groups, &mut processes, &by_unit(0), Some(&known));
+        credit(&mut groups, &mut processes, &BTreeMap::new(), Some(&known));
 
         assert_eq!(processes[&10].counters.disk_written, 25);
         assert_eq!(processes[&12].counters.disk_written, 5);
         assert_eq!(groups[&7].counters.disk_written, 30);
-        credit(&mut groups, &mut processes, &by_unit(90), Some(&known));
-        assert_eq!(groups[&7].counters.disk_written, 90);
     }
 }

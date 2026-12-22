@@ -26,8 +26,14 @@ pub fn snapshot(known: Option<&Snapshot>) -> Result<Snapshot> {
     let found = units::units(known)?;
     let mut processes = processes::processes(&found, known);
     let mut groups = found.groups;
-    disk::credit(&mut groups, &mut processes, &found.disk_grown, known);
-    let disk_ahead = disk::credit_ended_jobs(&mut groups, &found.slices_with_disk, known);
+    let by_processes = disk::credit(&mut groups, &mut processes, &found.disk_grown, known);
+    let disk_ahead = disk::credit_slices(
+        &mut groups,
+        &found.slices_with_disk,
+        &found.disk_grown,
+        &by_processes,
+        known,
+    );
 
     let sockets = network::sockets(&found.members)
         .inspect_err(|error| report_once(known, "network", &error.to_string()))
