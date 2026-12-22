@@ -6,6 +6,7 @@ use usage::{AppUse, Kind, Period, Recording, RecordingReport, Report, Resource};
 use crate::commands::table;
 
 const TOP_APPS: usize = 8;
+const GIB: f64 = (1u64 << 30) as f64;
 
 pub fn show(period: Period) -> Result<()> {
     let found = resources::read(period)?;
@@ -110,12 +111,12 @@ fn print_machine(report: &Report) {
     let memory = &report.memory;
     println!(
         "\nMemory average (peak): used {} ({}), compressed {} ({}), swap {} ({})\n",
-        bytes(memory.used),
-        bytes(memory.used_peak),
-        bytes(memory.compressed),
-        bytes(memory.compressed_peak),
-        bytes(memory.swap),
-        bytes(memory.swap_peak),
+        ram(memory.used),
+        ram(memory.used_peak),
+        ram(memory.compressed),
+        ram(memory.compressed_peak),
+        ram(memory.swap),
+        ram(memory.swap_peak),
     );
 }
 
@@ -168,7 +169,7 @@ fn print_apps(report: &Report) {
         report,
         "Memory",
         |app| app.memory as f64,
-        |app| format!("{}, peak {}", bytes(app.memory), bytes(app.memory_peak)),
+        |app| format!("{}, peak {}", ram(app.memory), ram(app.memory_peak)),
     );
     top(
         report,
@@ -249,7 +250,7 @@ fn print_idle(report: &Report) {
                 vec![
                     label(app),
                     format!("{:.2}", idle.cpu_cores),
-                    bytes(idle.memory),
+                    ram(idle.memory),
                     format!("{}/s", bytes(idle.disk_per_second as i64)),
                 ]
             })
@@ -263,9 +264,9 @@ fn print_recording(report: &RecordingReport) {
     println!(
         "Peaks: CPU {:.2} cores, memory {}, compressed {}, swap {}, GPU {:.0}%, disk {}/s, network {}, power {:.1} W",
         peaks.cpu_cores,
-        bytes(peaks.memory),
-        bytes(peaks.compressed),
-        bytes(peaks.swap),
+        ram(peaks.memory),
+        ram(peaks.compressed),
+        ram(peaks.swap),
         peaks.gpu_share * 100.0,
         bytes(peaks.disk_per_second as i64),
         peaks.network_per_second.map_or_else(
@@ -277,7 +278,7 @@ fn print_recording(report: &RecordingReport) {
     println!(
         "Left at the peak: CPU {:.2} cores, memory {}, GPU {:.0}%\n",
         peaks.cpu_cores_left,
-        bytes(peaks.memory_left),
+        ram(peaks.memory_left),
         peaks.gpu_share_left * 100.0,
     );
     if !report.has_before {
@@ -301,8 +302,8 @@ fn print_recording(report: &RecordingReport) {
                 format!("{:.2}", app.used.cpu_cores),
                 app.cpu_cores_change
                     .map_or_else(String::new, |change| format!("{change:+.2}")),
-                bytes(app.used.memory_peak),
-                app.memory_change.map_or_else(String::new, signed),
+                ram(app.used.memory_peak),
+                app.memory_change.map_or_else(String::new, ram_change),
                 format!("{:.1}%", app.used.gpu_share * 100.0),
             ]
         })
@@ -343,7 +344,7 @@ fn title(kind: Kind) -> &'static str {
 fn quantity(kind: Kind, value: f64) -> String {
     match kind {
         Kind::Cpu => format!("{value:.2} cores"),
-        Kind::Memory => signed_size(value as i64),
+        Kind::Memory => ram(value as i64),
         Kind::Gpu => format!("{:.0}%", value * 100.0),
         Kind::Disk | Kind::Network => format!("{}/s", signed_size(value as i64)),
         Kind::Energy => format!("{value:.1} W"),
@@ -362,10 +363,18 @@ fn signed_size(amount: i64) -> String {
     }
 }
 
-fn signed(amount: i64) -> String {
-    if amount > 0 {
-        format!("+{}", signed_size(amount))
+fn ram(amount: i64) -> String {
+    let size = amount.unsigned_abs() as f64;
+    let sign = if amount < 0 { "-" } else { "" };
+    let (unit, step) = if size >= GIB {
+        ("GB", GIB)
     } else {
-        signed_size(amount)
-    }
+        ("MB", GIB / 1024.0)
+    };
+    format!("{sign}{:.1} {unit}", size / step)
+}
+
+fn ram_change(amount: i64) -> String {
+    let sign = if amount > 0 { "+" } else { "" };
+    format!("{sign}{}", ram(amount))
 }
