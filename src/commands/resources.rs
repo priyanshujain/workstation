@@ -208,8 +208,13 @@ fn print_apps(report: &Report) {
     top(
         report,
         "Energy",
-        |app| app.energy_joules,
-        |app| format!("{:.1} Wh", app.energy_joules / 3600.0),
+        |app| app.energy_joules.unwrap_or_default(),
+        |app| {
+            app.energy_joules.map_or_else(
+                || "not measured".into(),
+                |used| format!("{:.1} Wh", used / 3600.0),
+            )
+        },
     );
 }
 
@@ -227,7 +232,9 @@ fn top(
         .map(|app| vec![label(app), value(app)])
         .collect();
     println!();
-    if rows.is_empty() {
+    if heading == "Energy" && report.apps.iter().all(|app| app.energy_joules.is_none()) {
+        println!("Energy per app: not measured on this machine");
+    } else if rows.is_empty() {
         println!("{heading}: nothing measured");
     } else {
         table::print(&[heading, "Use"], &rows);

@@ -89,7 +89,7 @@ pub struct AppUse {
     pub disk_read: i64,
     pub disk_written: i64,
     pub network: Option<i64>,
-    pub energy_joules: f64,
+    pub energy_joules: Option<f64>,
     pub idle: Option<IdleUse>,
 }
 
@@ -184,15 +184,25 @@ fn resource(kind: Kind, all: &[&Sample], capacity: Capacity) -> Resource {
     };
     let apps_only =
         kind != Kind::Network && gap.is_some_and(|gap| all.iter().all(|s| missing(s, gap)));
+    let nothing_known = match kind {
+        Kind::Network => Some(Unmeasured::Network),
+        Kind::Gpu => Some(Unmeasured::Gpu),
+        _ => None,
+    };
     let measured: Vec<&Sample> = all
         .iter()
         .copied()
-        .filter(|s| kind != Kind::Network || !missing(s, Unmeasured::Network))
+        .filter(|s| nothing_known.is_none_or(|gap| !missing(s, gap)))
         .collect();
     let whole: Vec<&Sample> = measured
         .iter()
         .copied()
         .filter(|s| gap.is_none_or(|gap| !missing(s, gap)))
+        .collect();
+    let compared: Vec<&Sample> = whole
+        .iter()
+        .copied()
+        .filter(|s| kind != Kind::Energy || !missing(s, Unmeasured::AppEnergy))
         .collect();
     let active: Vec<&Sample> = measured
         .iter()
@@ -220,9 +230,9 @@ fn resource(kind: Kind, all: &[&Sample], capacity: Capacity) -> Resource {
             .zip(busy)
             .map(|(capacity, busy)| (capacity - busy).max(0.0)),
         idle: average(&idle, |s| mean_level(s, kind)),
-        unattributed: average(&whole, |s| unattributed(s, kind)),
-        unattributed_total: (kind != Kind::Memory && !whole.is_empty()).then(|| {
-            whole
+        unattributed: average(&compared, |s| unattributed(s, kind)),
+        unattributed_total: (kind != Kind::Memory && !compared.is_empty()).then(|| {
+            compared
                 .iter()
                 .map(|s| amount(&s.machine.unattributed, kind))
                 .sum()
@@ -320,6 +330,7 @@ fn apps(all: &[&Sample], idle: &[&Sample], cores: u32) -> Vec<AppUse> {
     let awake = awake_of(all);
     let idle_awake = awake_of(idle);
     let network_known = all.iter().any(|s| !missing(s, Unmeasured::Network));
+    let energy_known = all.iter().any(|s| !missing(s, Unmeasured::AppEnergy));
     let idle_totals = totals(idle, identity);
     totals(all, identity)
         .into_iter()
@@ -347,7 +358,7 @@ fn apps(all: &[&Sample], idle: &[&Sample], cores: u32) -> Vec<AppUse> {
                 disk_read: used.disk_read,
                 disk_written: used.disk_written,
                 network: network_known.then_some(used.network_in + used.network_out),
-                energy_joules: used.energy_uj as f64 / 1e6,
+                energy_joules: energy_known.then_some(used.energy_uj as f64 / 1e6),
                 idle: at_idle,
             }
         })

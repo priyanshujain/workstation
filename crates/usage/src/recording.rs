@@ -286,7 +286,7 @@ fn gone(was: &AppUse) -> AppUse {
         disk_read: 0,
         disk_written: 0,
         network: was.network.map(|_| 0),
-        energy_joules: 0.0,
+        energy_joules: was.energy_joules.map(|_| 0.0),
         idle: None,
     }
 }
