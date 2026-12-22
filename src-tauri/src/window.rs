@@ -13,7 +13,7 @@ use tauri::{
 const LABEL: &str = "main";
 const QUIT: &str = "quit";
 const HOME: &str = "home";
-const FIXED_PAGES: [&str; 4] = [HOME, "system", "apps", "disk"];
+const FIXED_PAGES: [&str; 5] = [HOME, "system", "apps", "disk", "resources"];
 const JOB_PAGE: &str = "job-";
 const DISK_KIND_PAGE: &str = "disk-";
 const APP_PAGE: &str = "app-";
