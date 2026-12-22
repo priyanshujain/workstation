@@ -18,11 +18,29 @@ pub enum Product {
 pub struct Installed {
     pub product: Product,
     pub version: String,
+    pub binary: Option<PathBuf>,
 }
 
 impl Installed {
     pub fn name(&self) -> String {
         product_name(&self.product).into()
+    }
+
+    pub fn nix_package(&self) -> Option<String> {
+        let inside = self.binary.as_ref()?.strip_prefix("/nix/store").ok()?;
+        let entry = inside.components().next()?.as_os_str().to_str()?;
+        let (_, name) = entry.split_once('-')?;
+        let version = name
+            .match_indices('-')
+            .find(|(at, _)| name[at + 1..].starts_with(|c: char| c.is_ascii_digit()))?;
+        Some(name[..version.0].to_string())
+    }
+
+    pub fn release_line_depth(&self) -> usize {
+        match self.product {
+            Product::Node | Product::Java => 1,
+            _ => 2,
+        }
     }
 }
 
@@ -50,9 +68,13 @@ struct Found {
 }
 
 impl Found {
-    fn add(&mut self, product: Product, probe: Result<String, String>) {
+    fn add(&mut self, product: Product, binary: Option<&Path>, probe: Result<String, String>) {
         match probe {
-            Ok(version) => self.installed.push(Installed { product, version }),
+            Ok(version) => self.installed.push(Installed {
+                product,
+                version,
+                binary: binary.and_then(|path| path.canonicalize().ok()),
+            }),
             Err(reason) => self
                 .skipped
                 .push(format!("{}: {reason}", product_name(&product))),
@@ -71,14 +93,14 @@ pub fn find() -> (Vec<Installed>, Vec<String>) {
     ];
     for (product, program, flag) in tools {
         if let Some(binary) = user_binary(&path, program) {
-            found.add(product, probe(&binary, &[flag]));
+            found.add(product, Some(&binary), probe(&binary, &[flag]));
         }
     }
     if let Some(go) = user_binary(&path, "go") {
-        found.add(Product::Go, go_version(&go));
+        found.add(Product::Go, Some(&go), go_version(&go));
     }
     for version in rust_versions(&path) {
-        found.add(Product::Rust, version);
+        found.add(Product::Rust, None, version);
     }
     (found.installed, found.skipped)
 }

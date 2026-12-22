@@ -104,6 +104,7 @@ dirs.workspace = true
 time.workspace = true
 libc = "0.2"
 semver = "1"
+brotli-decompressor = "6"
 
 [dev-dependencies]
 tempfile = "3"

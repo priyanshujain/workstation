@@ -13,7 +13,7 @@ pub fn check(flake: &str) -> Result<()> {
         let inputs = scope.spawn(|| flake_inputs(flake));
         let packages = scope.spawn(|| outdated::outdated_packages(flake));
         let vulnerabilities = scope.spawn(vulnerabilities::scan);
-        let advisories = scope.spawn(advisories::check);
+        let advisories = scope.spawn(|| advisories::check(flake));
         UpdatesReport {
             checked_at: now(),
             inputs: joined(inputs.join()),

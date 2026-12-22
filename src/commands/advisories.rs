@@ -1,4 +1,6 @@
 mod inventory;
+mod java_roots;
+mod nixpkgs;
 mod node;
 mod nvd;
 mod osv;
@@ -13,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use updates::Advisory;
 
+use super::apply::Target;
 use super::deadline;
 pub use inventory::login_path;
 use inventory::{Installed, Product};
@@ -27,16 +30,21 @@ struct Finding {
     url: String,
     #[serde(default)]
     fix_unknown: bool,
+    #[serde(default)]
+    trusts_removed_root: bool,
 }
 
-pub fn check() -> Result<(Vec<Advisory>, Vec<String>)> {
+pub fn check(flake: &str) -> Result<(Vec<Advisory>, Vec<String>)> {
     let (installed, mut skipped) = inventory::find();
     let mut sources = Sources::default();
     let mut advisories = Vec::new();
     let mut failed = 0;
     for item in &installed {
         match sources.findings(item) {
-            Ok(findings) => advisories.extend(advisory(item, findings)),
+            Ok(findings) => {
+                let waiting_on = sources.waiting_on(item, &findings, flake);
+                advisories.extend(advisory(item, findings, waiting_on));
+            }
             Err(error) => {
                 failed += 1;
                 skipped.push(format!("{} {}: {error:#}", item.name(), item.version));
@@ -55,6 +63,7 @@ struct Sources {
     node: Option<node::Index>,
     nvd: nvd::Client,
     python_releases: BTreeMap<String, Result<bool, String>>,
+    offers: Option<Result<nixpkgs::Offers, String>>,
     notes: Vec<String>,
 }
 
@@ -81,13 +90,62 @@ impl Sources {
                 Ok(self.keep_released_python(findings))
             }
             Product::Ruby => osv::query("Bitnami", "ruby", version),
-            Product::Java => osv::java(version),
+            Product::Java => osv::java(version, self.trusts_removed_java_roots(item)),
             Product::Rust => self.nvd.findings("rust-lang", "rust", version),
         }
     }
 }
 
 impl Sources {
+    fn trusts_removed_java_roots(&mut self, item: &Installed) -> bool {
+        let Some(java) = &item.binary else {
+            return false;
+        };
+        java_roots::still_trusted(java).unwrap_or_else(|error| {
+            self.notes
+                .push(format!("Java root certificates: {error:#}"));
+            false
+        })
+    }
+
+    fn waiting_on(
+        &mut self,
+        item: &Installed,
+        findings: &[Finding],
+        flake: &str,
+    ) -> Option<String> {
+        let package = item.nix_package()?;
+        if findings.iter().all(|finding| finding.fixed.is_none()) {
+            return findings
+                .iter()
+                .any(|finding| finding.trusts_removed_root)
+                .then(|| "nixpkgs to drop a CA root that the fix removes".into());
+        }
+        let offers = self.offers.get_or_insert_with(|| {
+            Target::flake(flake)
+                .and_then(|flake| nixpkgs::Offers::fetch(&flake))
+                .map_err(|error| format!("{error:#}"))
+        });
+        match offers {
+            Ok(offers) => {
+                let offered = offers.versions(&package)?;
+                let depth = item.release_line_depth();
+                if !offers_only_older(offered, findings, depth) {
+                    return None;
+                }
+                let fixed = fix_for(item, findings)?;
+                Some(format!("nixpkgs to ship {fixed}"))
+            }
+            Err(error) => {
+                let note = format!("nixpkgs package versions: {error}");
+                if !self.notes.contains(&note) {
+                    self.notes.push(note);
+                }
+                None
+            }
+        }
+    }
+
     fn keep_released_python(&mut self, findings: Vec<Finding>) -> Vec<Finding> {
         let releases = &mut self.python_releases;
         let notes = &mut self.notes;
@@ -136,17 +194,40 @@ fn python_released(version: &str) -> Result<bool> {
     }
 }
 
-fn advisory(item: &Installed, findings: Vec<Finding>) -> Option<Advisory> {
+fn offers_only_older(offered: &[String], findings: &[Finding], depth: usize) -> bool {
+    findings
+        .iter()
+        .filter_map(|finding| finding.fixed.as_deref())
+        .all(|fixed| {
+            let mut on_line = offered
+                .iter()
+                .map(|version| version.split('+').next().unwrap_or(version))
+                .filter(|version| release_line(version, depth) == release_line(fixed, depth))
+                .peekable();
+            on_line.peek().is_some()
+                && on_line.all(|version| compare_versions(version, fixed) == Ordering::Less)
+        })
+}
+
+fn fix_for(item: &Installed, findings: &[Finding]) -> Option<String> {
+    update_to(
+        &item.version,
+        findings.iter().filter_map(|f| f.fixed.as_deref()),
+    )
+}
+
+fn advisory(
+    item: &Installed,
+    findings: Vec<Finding>,
+    waiting_on: Option<String>,
+) -> Option<Advisory> {
     let worst = findings
         .iter()
         .max_by_key(|finding| severity_rank(finding.severity.as_deref()))?;
     let mut ids: Vec<String> = findings.iter().flat_map(|f| f.ids.clone()).collect();
     ids.sort();
     ids.dedup();
-    let fixed = update_to(
-        &item.version,
-        findings.iter().filter_map(|f| f.fixed.as_deref()),
-    );
+    let fixed = fix_for(item, &findings);
     let fixed_is_none = fixed.is_none();
     Some(Advisory {
         name: item.name(),
@@ -155,7 +236,7 @@ fn advisory(item: &Installed, findings: Vec<Finding>) -> Option<Advisory> {
         severity: worst.severity.clone(),
         fixed,
         fix_unknown: fixed_is_none && findings.iter().any(|f| f.fix_unknown),
-        waiting_on: None,
+        waiting_on,
         url: worst.url.clone(),
     })
 }
@@ -287,6 +368,7 @@ mod tests {
             fixed: fixed.map(String::from),
             url: String::new(),
             fix_unknown: false,
+            trusts_removed_root: false,
         }
     }
 
@@ -318,6 +400,19 @@ mod tests {
         assert!(kept.iter().all(|f| f.fixed.is_none() && f.fix_unknown));
         assert_eq!(notes.len(), 1);
         assert!(notes[0].contains("3.15.3"));
+    }
+
+    #[test]
+    fn a_source_is_waited_on_only_when_all_it_offers_on_the_line_is_older() {
+        let only_older = |offered: &[&str], fixed: &str, depth| {
+            let offered: Vec<String> = offered.iter().map(|v| v.to_string()).collect();
+            offers_only_older(&offered, &[finding(Some(fixed))], depth)
+        };
+        assert!(only_older(&["3.15.2", "3.16.0a1"], "3.15.3", 2));
+        assert!(!only_older(&["3.15.3"], "3.15.3", 2));
+        assert!(!only_older(&["3.11.18"], "3.10.21", 2));
+        assert!(only_older(&["21.0.13+11", "25.0.5.1+2"], "21.0.13.1", 1));
+        assert!(!only_older(&["21.0.13.1+2"], "21.0.13.1", 1));
     }
 
     #[test]

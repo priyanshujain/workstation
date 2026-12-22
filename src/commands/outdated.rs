@@ -9,6 +9,7 @@ use serde_json::Value;
 use super::apply::Target;
 use super::deadline;
 
+const NIXPKGS: &str = "https://github.com/NixOS/nixpkgs";
 const GIT_LIMIT: Duration = Duration::from_secs(60);
 const PACKAGES_LIMIT: Duration = Duration::from_secs(300);
 
@@ -132,6 +133,14 @@ pub fn inputs(flake: &str) -> Result<Vec<Input>> {
             .collect();
         handles.into_iter().filter_map(|h| h.join().ok()).collect()
     }))
+}
+
+pub fn nixpkgs_channels(flake: &str) -> Result<Vec<String>> {
+    Ok(direct_inputs(&lock(flake)?)
+        .into_iter()
+        .filter(|pin| pin.url.eq_ignore_ascii_case(NIXPKGS))
+        .map(|pin| pin.reference)
+        .collect())
 }
 
 fn print_inputs(inputs: &[Input]) {

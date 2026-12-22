@@ -4,7 +4,7 @@ use anyhow::Result;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{Finding, compare_versions, severity};
+use super::{Finding, compare_versions, java_roots, severity};
 
 const QUERY: &str = "https://api.osv.dev/v1/query";
 
@@ -60,14 +60,26 @@ pub fn query(ecosystem: &str, name: &str, version: &str) -> Result<Vec<Finding>>
         .collect())
 }
 
-pub fn java(version: &str) -> Result<Vec<Finding>> {
+pub fn java(version: &str, trusts_removed_roots: bool) -> Result<Vec<Finding>> {
     let request = json!({ "package": { "name": "java", "ecosystem": "Bitnami" } });
     let version = java_version(version);
     Ok(fetch(request)?
         .into_iter()
         .map(with_java_versions)
-        .filter(|vulnerability| is_affected(vulnerability, &version))
-        .map(|vulnerability| finding(vulnerability, &version))
+        .filter_map(|vulnerability| {
+            if is_affected(&vulnerability, &version) {
+                return Some(finding(vulnerability, &version));
+            }
+            let removes_roots = vulnerability
+                .aliases
+                .iter()
+                .any(|id| id == java_roots::REMOVAL_CVE);
+            (trusts_removed_roots && removes_roots).then(|| Finding {
+                fix_unknown: true,
+                trusts_removed_root: true,
+                ..finding(vulnerability, &version)
+            })
+        })
         .collect())
 }
 
@@ -178,6 +190,7 @@ fn finding(vulnerability: Vulnerability, version: &str) -> Finding {
             cves
         },
         fix_unknown: false,
+        trusts_removed_root: false,
     }
 }
 
