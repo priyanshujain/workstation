@@ -58,7 +58,7 @@ pub fn boot_session() -> Result<String> {
 }
 
 pub fn machine(interfaces: BTreeMap<String, Transfer>) -> Result<Machine> {
-    let performance = registry::performance_cpus();
+    let performance = registry::performance_cpus().unwrap_or_default();
     let busy = busy_ns_by_cpu()?;
     let fast = |cpu: usize| performance.get(cpu).copied().unwrap_or(false);
     let performance_cores = (0..busy.len()).filter(|cpu| fast(*cpu)).count() as u32;
@@ -83,7 +83,7 @@ pub fn machine(interfaces: BTreeMap<String, Transfer>) -> Result<Machine> {
         memory_compressed: memory.compressed,
         memory_before_compression: memory.before_compression,
         swap_used: swap_used()?,
-        disks: registry::disks(),
+        disks: registry::disks().unwrap_or_default(),
         interfaces,
     })
 }

@@ -1,15 +1,13 @@
 use std::collections::BTreeMap;
 use std::ffi::{CStr, CString, c_char, c_void};
 
-use plist::Value;
-
 use crate::snapshot::{GpuClient, Transfer};
 
 type Object = u32;
 type Reference = *const c_void;
 
 const UTF8: u32 = 0x0800_0100;
-const BINARY_FORMAT: isize = 200;
+const SIGNED_64_BIT: isize = 4;
 
 #[link(name = "IOKit", kind = "framework")]
 unsafe extern "C" {
@@ -44,13 +42,18 @@ unsafe extern "C" {
         text: *const c_char,
         encoding: u32,
     ) -> Reference;
-    fn CFPropertyListCreateData(
-        allocator: Reference,
-        list: Reference,
-        format: isize,
-        options: usize,
-        error: *mut Reference,
-    ) -> Reference;
+    fn CFStringGetCString(text: Reference, buffer: *mut c_char, size: isize, encoding: u32)
+    -> bool;
+    fn CFGetTypeID(value: Reference) -> usize;
+    fn CFArrayGetTypeID() -> usize;
+    fn CFDictionaryGetTypeID() -> usize;
+    fn CFNumberGetTypeID() -> usize;
+    fn CFStringGetTypeID() -> usize;
+    fn CFDataGetTypeID() -> usize;
+    fn CFArrayGetCount(array: Reference) -> isize;
+    fn CFArrayGetValueAtIndex(array: Reference, index: isize) -> Reference;
+    fn CFDictionaryGetValue(dictionary: Reference, key: Reference) -> Reference;
+    fn CFNumberGetValue(number: Reference, kind: isize, value: *mut c_void) -> bool;
     fn CFDataGetBytePtr(data: Reference) -> *const u8;
     fn CFDataGetLength(data: Reference) -> isize;
     fn CFRelease(reference: Reference);
@@ -116,34 +119,87 @@ impl Entry {
         (result == 0).then_some(id)
     }
 
-    fn property(&self, key: &str) -> Option<Value> {
-        let key = CString::new(key).ok()?;
-        // SAFETY: every created reference is checked for null and released once.
-        unsafe {
-            let key = Owned::new(CFStringCreateWithCString(
-                std::ptr::null(),
-                key.as_ptr(),
+    fn property(&self, key: &Key) -> Option<Owned> {
+        // SAFETY: the entry and key are alive and the created value is released once.
+        Owned::new(unsafe { IORegistryEntryCreateCFProperty(self.0, key.0.0, std::ptr::null(), 0) })
+    }
+}
+
+struct Key(Owned);
+
+impl Key {
+    fn new(name: &str) -> Option<Self> {
+        let name = CString::new(name).ok()?;
+        // SAFETY: the name is a valid C string and the created string is released once.
+        Owned::new(unsafe { CFStringCreateWithCString(std::ptr::null(), name.as_ptr(), UTF8) })
+            .map(Self)
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Value<'a> {
+    reference: Reference,
+    owner: std::marker::PhantomData<&'a Owned>,
+}
+
+impl<'a> Value<'a> {
+    fn new(reference: Reference) -> Option<Self> {
+        (!reference.is_null()).then_some(Self {
+            reference,
+            owner: std::marker::PhantomData,
+        })
+    }
+
+    fn is(self, kind: unsafe extern "C" fn() -> usize) -> Option<Reference> {
+        // SAFETY: the reference is alive while its owner is borrowed.
+        unsafe { CFGetTypeID(self.reference) == kind() }.then_some(self.reference)
+    }
+
+    fn get(self, key: &Key) -> Option<Value<'a>> {
+        let dictionary = self.is(CFDictionaryGetTypeID)?;
+        // SAFETY: the value is a dictionary and the key is alive.
+        Self::new(unsafe { CFDictionaryGetValue(dictionary, key.0.0) })
+    }
+
+    fn items(self) -> Option<impl Iterator<Item = Value<'a>>> {
+        let array = self.is(CFArrayGetTypeID)?;
+        // SAFETY: the value is an array and every index is below its count.
+        let count = unsafe { CFArrayGetCount(array) };
+        Some(
+            (0..count).filter_map(move |index| {
+                Value::new(unsafe { CFArrayGetValueAtIndex(array, index) })
+            }),
+        )
+    }
+
+    fn number(self) -> Option<u64> {
+        let number = self.is(CFNumberGetTypeID)?;
+        let mut value = 0i64;
+        // SAFETY: the value is a number and the target holds 64 bits.
+        unsafe { CFNumberGetValue(number, SIGNED_64_BIT, (&raw mut value).cast()) }
+            .then_some(value as u64)
+    }
+
+    fn text(self) -> Option<String> {
+        let text = self.is(CFStringGetTypeID)?;
+        let mut buffer = [0u8; 256];
+        // SAFETY: the value is a string and the buffer holds the given size.
+        let copied = unsafe {
+            CFStringGetCString(
+                text,
+                buffer.as_mut_ptr().cast(),
+                buffer.len() as isize,
                 UTF8,
-            ))?;
-            let value = Owned::new(IORegistryEntryCreateCFProperty(
-                self.0,
-                key.0,
-                std::ptr::null(),
-                0,
-            ))?;
-            let data = Owned::new(CFPropertyListCreateData(
-                std::ptr::null(),
-                value.0,
-                BINARY_FORMAT,
-                0,
-                std::ptr::null_mut(),
-            ))?;
-            let bytes = std::slice::from_raw_parts(
-                CFDataGetBytePtr(data.0),
-                CFDataGetLength(data.0) as usize,
-            );
-            Value::from_reader(std::io::Cursor::new(bytes)).ok()
-        }
+            )
+        };
+        let text = CStr::from_bytes_until_nul(&buffer).ok()?;
+        copied.then(|| text.to_string_lossy().into_owned())
+    }
+
+    fn first_byte(self) -> Option<u8> {
+        let data = self.is(CFDataGetTypeID)?;
+        // SAFETY: the value is data and a byte is read only when there is one.
+        unsafe { (CFDataGetLength(data) > 0).then(|| *CFDataGetBytePtr(data)) }
     }
 }
 
@@ -152,6 +208,13 @@ struct Owned(Reference);
 impl Owned {
     fn new(reference: Reference) -> Option<Self> {
         (!reference.is_null()).then_some(Self(reference))
+    }
+
+    fn value(&self) -> Value<'_> {
+        Value {
+            reference: self.0,
+            owner: std::marker::PhantomData,
+        }
     }
 }
 
@@ -162,110 +225,119 @@ impl Drop for Owned {
     }
 }
 
-fn number(value: Option<&Value>) -> Option<u64> {
-    let value = value?;
-    value
-        .as_unsigned_integer()
-        .or_else(|| value.as_signed_integer().map(|signed| signed as u64))
-}
-
-pub fn gpu_clients() -> BTreeMap<u64, GpuClient> {
-    Entry::all(c"IOAccelerator")
+pub fn gpu_clients() -> Option<BTreeMap<u64, GpuClient>> {
+    let queues = Key::new("AppUsage")?;
+    let busy = Key::new("accumulatedGPUTime")?;
+    let creator = Key::new("IOUserClientCreator")?;
+    let read = |client: Entry| {
+        let busy_ns = client
+            .property(&queues)?
+            .value()
+            .items()?
+            .filter_map(|queue| queue.get(&busy)?.number())
+            .sum();
+        if busy_ns == 0 {
+            return None;
+        }
+        let creator = client.property(&creator)?.value().text()?;
+        let pid = creator
+            .strip_prefix("pid ")?
+            .split(',')
+            .next()?
+            .parse()
+            .ok()?;
+        Some((client.id()?, GpuClient { pid, busy_ns }))
+    };
+    let clients = Entry::all(c"IOAccelerator")
         .iter()
         .flat_map(|accelerator| accelerator.children(c"IOService"))
-        .filter_map(|client| {
-            let usage = client.property("AppUsage")?;
-            let busy_ns = usage
-                .as_array()?
-                .iter()
-                .filter_map(|queue| number(queue.as_dictionary()?.get("accumulatedGPUTime")))
-                .sum();
-            if busy_ns == 0 {
-                return None;
-            }
-            let creator = client.property("IOUserClientCreator")?;
-            let pid = creator
-                .as_string()?
-                .strip_prefix("pid ")?
-                .split(',')
-                .next()?
-                .parse()
-                .ok()?;
-            Some((client.id()?, GpuClient { pid, busy_ns }))
-        })
-        .collect()
+        .filter_map(read)
+        .collect();
+    Some(clients)
 }
 
 pub fn gpu_percent() -> Option<u32> {
-    let statistics = Entry::all(c"IOAccelerator")
+    let accelerators = Entry::all(c"IOAccelerator");
+    let statistics = accelerators
         .first()?
-        .property("PerformanceStatistics")?;
-    number(statistics.as_dictionary()?.get("Device Utilization %"))?
-        .try_into()
-        .ok()
+        .property(&Key::new("PerformanceStatistics")?)?;
+    let percent = statistics
+        .value()
+        .get(&Key::new("Device Utilization %")?)?
+        .number()?;
+    percent.try_into().ok()
 }
 
 pub fn input_idle_seconds() -> Option<u64> {
     let idle = Entry::all(c"IOHIDSystem")
         .first()?
-        .property("HIDIdleTime")?;
-    Some(number(Some(&idle))? / 1_000_000_000)
+        .property(&Key::new("HIDIdleTime")?)?;
+    Some(idle.value().number()? / 1_000_000_000)
 }
 
 pub fn system_energy_nj() -> Option<u64> {
     let telemetry = Entry::all(c"AppleSmartBattery")
         .first()?
-        .property("PowerTelemetryData")?;
-    let millijoules = number(telemetry.as_dictionary()?.get("AccumulatedSystemLoad"))?;
-    millijoules
+        .property(&Key::new("PowerTelemetryData")?)?;
+    telemetry
+        .value()
+        .get(&Key::new("AccumulatedSystemLoad")?)?
+        .number()?
         .checked_mul(1_000_000)
         .filter(|total| *total > 0)
 }
 
-pub fn disks() -> BTreeMap<u64, Transfer> {
-    Entry::all(c"IOBlockStorageDriver")
+pub fn disks() -> Option<BTreeMap<u64, Transfer>> {
+    let statistics = Key::new("Statistics")?;
+    let read = Key::new("Bytes (Read)")?;
+    let written = Key::new("Bytes (Write)")?;
+    let transfer = |driver: &Entry| {
+        let statistics = driver.property(&statistics)?;
+        let transfer = Transfer {
+            received: statistics.value().get(&read)?.number()?,
+            sent: statistics.value().get(&written)?.number()?,
+        };
+        Some((driver.id()?, transfer))
+    };
+    let disks = Entry::all(c"IOBlockStorageDriver")
         .iter()
-        .filter(|driver| !is_disk_image(driver))
-        .filter_map(|driver| {
-            let statistics = driver.property("Statistics")?;
-            let statistics = statistics.as_dictionary()?;
-            let transfer = Transfer {
-                received: number(statistics.get("Bytes (Read)"))?,
-                sent: number(statistics.get("Bytes (Write)"))?,
-            };
-            Some((driver.id()?, transfer))
-        })
-        .collect()
+        .filter(|driver| !is_disk_image(driver).unwrap_or(false))
+        .filter_map(transfer)
+        .collect();
+    Some(disks)
 }
 
-fn is_disk_image(driver: &Entry) -> bool {
-    driver
-        .parent()
-        .and_then(|device| device.property("Protocol Characteristics"))
-        .and_then(|protocol| {
-            let interconnect = protocol.as_dictionary()?.get("Physical Interconnect")?;
-            Some(interconnect.as_string()? == "Virtual Interface")
-        })
-        .unwrap_or(false)
+fn is_disk_image(driver: &Entry) -> Option<bool> {
+    let protocol = driver
+        .parent()?
+        .property(&Key::new("Protocol Characteristics")?)?;
+    let interconnect = protocol
+        .value()
+        .get(&Key::new("Physical Interconnect")?)?
+        .text()?;
+    Some(interconnect == "Virtual Interface")
 }
 
-pub fn performance_cpus() -> Vec<bool> {
+pub fn performance_cpus() -> Option<Vec<bool>> {
+    let (number, cluster) = (Key::new("logical-cpu-id")?, Key::new("cluster-type")?);
     // SAFETY: the path is a valid C string and the entry is owned by the new value.
     let entry = unsafe { IORegistryEntryFromPath(0, c"IODeviceTree:/cpus".as_ptr()) };
     if entry == 0 {
-        return Vec::new();
+        return None;
     }
     let mut cpus: Vec<(u64, bool)> = Entry(entry)
         .children(c"IODeviceTree")
         .iter()
         .filter_map(|cpu| {
-            let id = number(Some(&cpu.property("logical-cpu-id")?))?;
-            let cluster = cpu.property("cluster-type")?;
-            Some((id, cluster.as_data()?.first() == Some(&b'P')))
+            let id = cpu.property(&number)?.value().number()?;
+            let cluster = cpu.property(&cluster)?.value().first_byte()?;
+            Some((id, cluster == b'P'))
         })
         .collect();
     cpus.sort_unstable();
-    cpus.into_iter()
-        .map(|(_, performance)| performance)
-        .collect()
+    Some(
+        cpus.into_iter()
+            .map(|(_, performance)| performance)
+            .collect(),
+    )
 }

@@ -30,7 +30,7 @@ pub fn snapshot(known: Option<&Snapshot>) -> Result<Snapshot> {
         .ok();
     let interfaces = machine::interfaces()?;
     let processes = processes::processes(known)?;
-    let gpu_clients = registry::gpu_clients();
+    let gpu_clients = registry::gpu_clients().unwrap_or_default();
     let groups = coalitions::coalitions()?;
     let machine = machine::machine(interfaces)?;
     Ok(Snapshot {
