@@ -64,14 +64,14 @@ fn name_owners(current: &mut Snapshot, previous: Option<&Snapshot>) {
             .or_insert(process);
     }
     for (id, group) in &mut current.groups {
-        group.owner = previous
+        let known = previous
             .and_then(|earlier| earlier.groups.get(id))
-            .and_then(|earlier| earlier.owner.clone())
-            .or_else(|| {
-                leaders
-                    .get(id)
-                    .map(|leader| leader.program.label().to_string())
-            });
+            .and_then(|earlier| earlier.owner.clone());
+        group.owner = group.owner.take().or(known).or_else(|| {
+            leaders
+                .get(id)
+                .map(|leader| leader.program.label().to_string())
+        });
     }
 }
 

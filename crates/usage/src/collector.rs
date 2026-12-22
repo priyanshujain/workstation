@@ -5,6 +5,7 @@ use anyhow::{Context, Result};
 use crate::attribution::attribute;
 use crate::history::History;
 use crate::interval::between;
+use crate::row::Sample;
 use crate::snapshot::Snapshot;
 use crate::state::{self, State};
 
@@ -37,7 +38,9 @@ pub fn collect(directory: &Path) -> Result<()> {
     state::save(&history.state_path(), &next)?;
 
     if let Some(previous) = previous {
-        history.add_minute(&between(&previous.snapshot, &next.snapshot)?)?;
+        let mut sample = between(&previous.snapshot, &next.snapshot)?;
+        sample.machine.idle &= !works_unattended(&sample);
+        history.add_minute(&sample)?;
     }
     let hour = wall.div_euclid(3600);
     if next.combined_hour != Some(hour) {
@@ -82,9 +85,24 @@ fn read_snapshot(known: Option<&Snapshot>) -> Result<Snapshot> {
     crate::macos::snapshot(known)
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
+fn read_snapshot(known: Option<&Snapshot>) -> Result<Snapshot> {
+    crate::linux::snapshot(known)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn read_snapshot(_known: Option<&Snapshot>) -> Result<Snapshot> {
     anyhow::bail!("usage collection does not support this operating system yet")
+}
+
+#[cfg(target_os = "linux")]
+fn works_unattended(sample: &Sample) -> bool {
+    crate::linux::works_unattended(sample)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn works_unattended(_sample: &Sample) -> bool {
+    false
 }
 
 #[cfg(test)]
