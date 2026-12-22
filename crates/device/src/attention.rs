@@ -2,6 +2,7 @@ use serde::Serialize;
 use worker::Places;
 
 use crate::disk_usage::DiskUsage;
+use crate::resources::{self, IdleUser};
 use updates::Advisory;
 
 use crate::pending_updates::{self, PendingUpdates};
@@ -42,6 +43,7 @@ pub fn read(disk: &DiskUsage, now: u64, full_disk_access: Option<bool>) -> Vec<I
     items.extend(of_updates(pending_updates::load()));
     items.extend(of_disk(disk));
     items.extend(of_permissions(full_disk_access));
+    items.extend(resources::idle_users().into_iter().map(of_idle_user));
     items.sort_by_key(|item| item.rank);
     items
 }
@@ -249,6 +251,19 @@ fn of_disk(disk: &DiskUsage) -> Vec<Item> {
         });
     }
     items
+}
+
+fn of_idle_user(user: IdleUser) -> Item {
+    Item {
+        urgent: false,
+        title: user.title,
+        detail: user.detail,
+        action: user.cause,
+        page: "resources".into(),
+        kind: "waste",
+        url: None,
+        rank: 10,
+    }
 }
 
 fn of_permissions(full_disk_access: Option<bool>) -> Option<Item> {
