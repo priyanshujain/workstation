@@ -47,13 +47,13 @@ pub struct Peaks {
     pub memory: i64,
     pub compressed: i64,
     pub swap: i64,
-    pub gpu_share: f64,
+    pub gpu_share: Option<f64>,
     pub disk_per_second: f64,
     pub network_per_second: Option<f64>,
     pub watts: f64,
     pub cpu_cores_left: f64,
     pub memory_left: i64,
-    pub gpu_share_left: f64,
+    pub gpu_share_left: Option<f64>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -222,22 +222,25 @@ fn peaks(samples: &[Sample], measured: &Report) -> Peaks {
             .fold(0.0, f64::max)
     };
     let memory = measured.memory.used_peak;
-    let network = measured
-        .resources
-        .iter()
-        .any(|r| r.kind == Kind::Network && r.average.is_some());
+    let known = |kind: Kind| {
+        measured
+            .resources
+            .iter()
+            .any(|r| r.kind == kind && r.average.is_some())
+    };
+    let gpu_share = known(Kind::Gpu).then(|| top(Kind::Gpu));
     Peaks {
         cpu_cores: top(Kind::Cpu),
         memory,
         compressed: measured.memory.compressed_peak,
         swap: measured.memory.swap_peak,
-        gpu_share: top(Kind::Gpu),
+        gpu_share,
         disk_per_second: top(Kind::Disk),
-        network_per_second: network.then(|| top(Kind::Network)),
+        network_per_second: known(Kind::Network).then(|| top(Kind::Network)),
         watts: top(Kind::Energy),
         cpu_cores_left: (f64::from(measured.cores) - top(Kind::Cpu)).max(0.0),
         memory_left: (measured.memory.capacity - memory).max(0),
-        gpu_share_left: (1.0 - top(Kind::Gpu)).max(0.0),
+        gpu_share_left: gpu_share.map(|share| (1.0 - share).max(0.0)),
     }
 }
 

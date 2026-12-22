@@ -204,7 +204,7 @@ function recordingDetail(report) {
   const nodes = [
     row('CPU peak', cores(peaks.cpuCores), `${cores(peaks.cpuCoresLeft)} left`),
     row('Memory peak', memory(peaks.memory), `${memory(peaks.memoryLeft)} left, compressed ${memory(peaks.compressed)}, swap ${memory(peaks.swap)}`),
-    row('GPU peak', percent(peaks.gpuShare), `${percent(peaks.gpuShareLeft)} left, sum of apps`),
+    peaks.gpuShare === null ? row('GPU peak', 'not measured') : row('GPU peak', percent(peaks.gpuShare), `${percent(peaks.gpuShareLeft)} left, sum of apps`),
     row('Disk and network peak', `${RATES.disk(peaks.diskPerSecond)}, ${network}`),
     row('Power peak', RATES.energy(peaks.watts)),
     ...recordedApps(report).map(recordedRow),

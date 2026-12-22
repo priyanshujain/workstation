@@ -280,15 +280,22 @@ fn print_idle(report: &Report) {
     table::print(&["While idle", "Cores", "Memory", "Disk"], &rows);
 }
 
+fn gpu(share: Option<f64>) -> String {
+    share.map_or_else(
+        || "not measured".into(),
+        |share| format!("{:.0}%", share * 100.0),
+    )
+}
+
 fn print_recording(report: &RecordingReport) {
     let peaks = &report.peaks;
     println!(
-        "Peaks: CPU {:.2} cores, memory {}, compressed {}, swap {}, GPU {:.0}%, disk {}/s, network {}, power {:.1} W",
+        "Peaks: CPU {:.2} cores, memory {}, compressed {}, swap {}, GPU {}, disk {}/s, network {}, power {:.1} W",
         peaks.cpu_cores,
         ram(peaks.memory),
         ram(peaks.compressed),
         ram(peaks.swap),
-        peaks.gpu_share * 100.0,
+        gpu(peaks.gpu_share),
         bytes(peaks.disk_per_second as i64),
         peaks.network_per_second.map_or_else(
             || "not measured".into(),
@@ -297,10 +304,10 @@ fn print_recording(report: &RecordingReport) {
         peaks.watts,
     );
     println!(
-        "Left at the peak: CPU {:.2} cores, memory {}, GPU {:.0}%\n",
+        "Left at the peak: CPU {:.2} cores, memory {}, GPU {}\n",
         peaks.cpu_cores_left,
         ram(peaks.memory_left),
-        peaks.gpu_share_left * 100.0,
+        gpu(peaks.gpu_share_left),
     );
     if let Some(from) = report.covers_from {
         println!(
