@@ -1,7 +1,7 @@
 use crate::report::{awake_of, divided, totals};
 use crate::row::{Part, Sample};
 
-pub const IDLE_CPU_CORES_LIMIT: f64 = 0.10;
+pub const IDLE_CPU_CORES_LIMIT: f64 = 0.25;
 pub const IDLE_GPU_SHARE_LIMIT: f64 = 0.10;
 pub const IDLE_WRITTEN_PER_SECOND_LIMIT: f64 = 1_000_000.0;
 pub const LEAST_IDLE_SECONDS: f64 = 1800.0;
