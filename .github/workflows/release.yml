@@ -74,7 +74,6 @@ jobs:
         run: cargo build --release --locked --target ${{ matrix.target }} --bin wsctl --bin wsctl-askpass
 
       - name: Build usage-collector
-        if: runner.os == 'macOS'
         run: cargo build --release --locked --target ${{ matrix.target }} --package usage --bin usage-collector
 
       - name: Set up Go
@@ -148,10 +147,8 @@ jobs:
           release_dir="target/${{ matrix.target }}/release"
           strip "$release_dir/wsctl" "$release_dir/wsctl-askpass" || true
           package wsctl "$release_dir/wsctl" "$release_dir/wsctl-askpass"
-          if [ "${{ runner.os }}" = "macOS" ]; then
-            strip "$release_dir/usage-collector" || true
-            package usage-collector "$release_dir/usage-collector"
-          fi
+          strip "$release_dir/usage-collector" || true
+          package usage-collector "$release_dir/usage-collector"
           if [ "${{ matrix.clipsync }}" = "true" ]; then
             package clipsync "$RUNNER_TEMP/clipsync"
             package docker-proxy "$RUNNER_TEMP/docker-proxy"
