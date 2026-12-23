@@ -1,11 +1,15 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::process::Command;
+use std::time::Duration;
 
 use serde_json::Value;
+use wsctl_core::deadline;
 
 use crate::brew;
 use crate::bundle::AppBundle;
+
+const PKGUTIL_LIMIT: Duration = Duration::from_secs(10);
 
 pub struct Cask {
     pub token: String,
@@ -106,13 +110,14 @@ fn collect_strings(
 
 fn packaged_apps(package: &str) -> BTreeSet<String> {
     let run = |arguments: &[&str]| {
-        Command::new("/usr/sbin/pkgutil")
-            .args(arguments)
-            .output()
-            .ok()
-            .filter(|output| output.status.success())
-            .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
-            .unwrap_or_default()
+        deadline::run(
+            Command::new("/usr/sbin/pkgutil").args(arguments),
+            PKGUTIL_LIMIT,
+        )
+        .ok()
+        .filter(|output| output.status.success())
+        .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
+        .unwrap_or_default()
     };
     let info = run(&["--pkg-info", package]);
     let Some(location) = info
