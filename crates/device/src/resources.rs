@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use anyhow::{Result, ensure};
 use disk::util::format_size;
 use serde::Serialize;
@@ -9,7 +11,7 @@ const MACHINE: &str = if cfg!(target_os = "macos") {
     "machine"
 };
 const WASTE_PERIOD: Period = Period::Day;
-const FAILURE_PRESENT_FOR: i64 = 900;
+const COLLECTION_GRACE: Duration = Duration::from_secs(900);
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -61,15 +63,21 @@ pub fn stop_recording() -> Result<String> {
 
 pub fn problem(now: u64) -> Option<String> {
     let history = History::system();
-    let present = |at: i64| (now as i64) - at < FAILURE_PRESENT_FOR;
-    history
+    let now = now as i64;
+    let failure = history
         .failure()
-        .filter(|failure| present(failure.at))
-        .map(|failure| failure.message)
-        .or_else(|| {
-            let error = history.hours(now as i64 - WASTE_PERIOD.seconds(), now as i64);
-            error.err().map(|error| format!("{error:#}"))
-        })
+        .filter(|failure| now - failure.at < COLLECTION_GRACE.as_secs() as i64);
+    if let Some(failure) = failure {
+        return Some(failure.message);
+    }
+    let checked = history
+        .hours(now - WASTE_PERIOD.seconds(), now)
+        .and_then(|_| history.stopped_for(COLLECTION_GRACE));
+    match checked {
+        Ok(false) => None,
+        Ok(true) => Some("The collector has stopped or never started.".into()),
+        Err(error) => Some(format!("{error:#}")),
+    }
 }
 
 pub fn idle_users() -> Vec<IdleUser> {
