@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 
 use super::super::apply::Target;
@@ -31,7 +31,7 @@ struct Configuration {
 impl Host {
     pub fn evaluate(target: &Target) -> Result<Self> {
         let arguments = serde_json::json!({
-            "flake": target.flake,
+            "flake": resolved_url(target)?,
             "host": target.host,
             "user": std::env::var("USER").unwrap_or_default(),
         });
@@ -87,6 +87,17 @@ impl Host {
         }
         Ok(applied)
     }
+}
+
+fn resolved_url(target: &Target) -> Result<String> {
+    let raw = deadline::output(
+        "nix",
+        &["flake", "metadata", "--json", &target.flake],
+        LIMIT,
+    )?;
+    let metadata: serde_json::Value = serde_json::from_str(&raw)?;
+    let url = metadata["resolvedUrl"].as_str();
+    Ok(url.context("nix flake metadata named no URL")?.to_string())
 }
 
 fn active(profile: &Path) -> Option<PathBuf> {
