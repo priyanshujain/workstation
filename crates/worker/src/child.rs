@@ -24,25 +24,22 @@ pub fn spawn(task: &Task, log: &Path) -> Result<Child> {
         .stdout(output.try_clone()?)
         .stderr(output)
         .process_group(0);
-    if !task.keep_running {
-        // SAFETY: setpriority is async-signal-safe and touches only the new process.
-        unsafe { command.pre_exec(lower_priority) };
-    }
-    command
+    let child = command
         .spawn()
-        .with_context(|| format!("could not start {}", task.command[0]))
+        .with_context(|| format!("could not start {}", task.command[0]))?;
+    if !task.keep_running {
+        lower_priority(child.id());
+    }
+    Ok(child)
 }
 
-#[cfg(target_os = "macos")]
-fn lower_priority() -> std::io::Result<()> {
-    unsafe { libc::setpriority(libc::PRIO_DARWIN_PROCESS, 0, libc::PRIO_DARWIN_BG) };
-    Ok(())
-}
-
-#[cfg(not(target_os = "macos"))]
-fn lower_priority() -> std::io::Result<()> {
-    unsafe { libc::setpriority(libc::PRIO_PROCESS, 0, 19) };
-    Ok(())
+fn lower_priority(pid: u32) {
+    #[cfg(target_os = "macos")]
+    let (kind, priority) = (libc::PRIO_DARWIN_PROCESS, libc::PRIO_DARWIN_BG);
+    #[cfg(not(target_os = "macos"))]
+    let (kind, priority) = (libc::PRIO_PROCESS, 19);
+    // SAFETY: setpriority takes plain integers and touches only that process.
+    unsafe { libc::setpriority(kind, pid, priority) };
 }
 
 fn open_log(path: &Path) -> Result<File> {
