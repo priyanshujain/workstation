@@ -1,13 +1,18 @@
 use anyhow::{Result, bail};
 use console::style;
 
-use super::apply::{Target, output, run_apply, sync};
+use super::apply::{Target, output, run_apply, switch, sync};
 use super::pins::Pins;
 
 pub fn run(target: &Target, inputs: &[String], snapshot: bool, dry_run: bool) -> Result<()> {
     if snapshot {
         move_snapshot(target, dry_run)?;
-        return run_apply(target, dry_run);
+        if dry_run {
+            return run_apply(target, true);
+        }
+        switch(target)?;
+        super::updates::refresh(target);
+        return Ok(());
     }
     sync(target, Some(Pins::Upstream), inputs, dry_run)
 }

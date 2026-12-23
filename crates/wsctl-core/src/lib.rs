@@ -1,3 +1,4 @@
+pub mod applied;
 pub mod command;
 pub mod error;
 pub mod home_patterns;

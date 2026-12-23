@@ -141,17 +141,25 @@ pub fn sync(target: &Target, pins: Option<Pins>, named: &[String], dry_run: bool
     }
     pins::pull(target)?;
     let Some(pins) = pins else {
-        run_apply(target, false)?;
+        switch(target)?;
         stale_daemons::restart_unused();
         collect_garbage();
+        super::updates::refresh(target);
         return Ok(());
     };
     let inputs = pins::select(target, pins, named)?;
     pins::update(target, &inputs)?;
-    run_apply(target, false)?;
+    switch(target)?;
     stale_daemons::restart_unused();
     collect_garbage();
-    pins::commit_lock(target, &inputs)
+    let committed = pins::commit_lock(target, &inputs);
+    super::updates::refresh(target);
+    committed
+}
+
+pub fn switch(target: &Target) -> Result<()> {
+    run_apply(target, false)?;
+    wsctl_core::applied::record().context("could not record the apply")
 }
 
 fn collect_garbage() {
