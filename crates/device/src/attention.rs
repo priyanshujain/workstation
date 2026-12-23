@@ -81,14 +81,30 @@ fn of_job(row: &TaskRow, now: u64) -> Option<Item> {
             rank: 1,
         });
     }
-    let interval = row.interval?;
-    let last = row.since.filter(|_| row.phase == "succeeded")?;
-    let late = now.saturating_sub(last) > interval.saturating_mul(2) + OVERDUE_GRACE;
-    late.then(|| Item {
+    let limit = row.interval?.saturating_mul(2) + OVERDUE_GRACE;
+    let (title, detail, action) = match row.phase {
+        "succeeded" if now.saturating_sub(row.since?) > limit => (
+            format!("{} has not run on schedule", row.title),
+            row.status.clone(),
+            "Run it now",
+        ),
+        "waiting" if now.saturating_sub(row.declared?) > limit => (
+            format!("{} has never run", row.title),
+            "Its schedule is older than two runs.".into(),
+            "Run it now",
+        ),
+        "running" if row.awake_for? > limit => (
+            format!("{} may be stuck", row.title),
+            format!("{}, longer than two of its intervals.", row.status),
+            "Open the log to see what it waits for",
+        ),
+        _ => return None,
+    };
+    Some(Item {
         urgent: false,
-        title: format!("{} has not run on schedule", row.title),
-        detail: row.status.clone(),
-        action: "Run it now".into(),
+        title,
+        detail,
+        action: action.into(),
         page,
         kind: "late",
         url: None,
