@@ -51,6 +51,7 @@ pub fn collect(directory: &Path) -> Result<()> {
         next.combined_hour = Some(hour);
         state::save(&history.state_path(), &next)?;
     }
+    history.record_collection(&next.snapshot)?;
     history.clear_failure()
 }
 

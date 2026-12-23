@@ -13,6 +13,7 @@ use time::{Date, Duration, OffsetDateTime};
 use crate::combine::combine;
 use crate::interval::fold_small;
 use crate::row::{AppRow, Row, Sample};
+use crate::snapshot::Snapshot;
 
 const OWNER_ONLY: u32 = 0o600;
 const LONGEST_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
@@ -33,6 +34,12 @@ pub struct Failure {
     pub message: String,
 }
 
+#[derive(Serialize, Deserialize)]
+struct Collection {
+    boot: String,
+    awake_ns: u64,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Series {
     Minutes,
@@ -45,6 +52,25 @@ pub fn system_directory() -> PathBuf {
     } else {
         "/var/lib/workstation/usage".into()
     }
+}
+
+fn collector_declared_at() -> Option<i64> {
+    let (folder, unit) = if cfg!(target_os = "macos") {
+        ("/Library/LaunchDaemons", "workstation-usage.plist")
+    } else {
+        ("/etc/systemd/system", "usage-collector.timer")
+    };
+    std::fs::read_dir(folder)
+        .ok()?
+        .flatten()
+        .find(|entry| entry.file_name().to_string_lossy().ends_with(unit))
+        .and_then(|entry| {
+            std::fs::symlink_metadata(entry.path())
+                .ok()?
+                .modified()
+                .ok()
+        })
+        .map(|time| OffsetDateTime::from(time).unix_timestamp())
 }
 
 impl History {
@@ -94,6 +120,47 @@ impl History {
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
             _ => Ok(()),
         }
+    }
+
+    pub(crate) fn record_collection(&self, snapshot: &Snapshot) -> Result<()> {
+        let collection = Collection {
+            boot: snapshot.boot.clone(),
+            awake_ns: snapshot.awake_ns,
+        };
+        Ok(std::fs::write(
+            self.collection_path(),
+            serde_json::to_vec(&collection)?,
+        )?)
+    }
+
+    fn awake_since_collection(&self) -> Result<std::time::Duration> {
+        let (boot, awake_ns) = crate::boot_and_awake_ns()?;
+        let last: Option<Collection> = std::fs::read(self.collection_path())
+            .ok()
+            .and_then(|raw| serde_json::from_slice(&raw).ok());
+        let collected_ns = last
+            .filter(|last| last.boot == boot)
+            .map(|last| last.awake_ns);
+        Ok(std::time::Duration::from_nanos(
+            awake_ns.saturating_sub(collected_ns.unwrap_or(0)),
+        ))
+    }
+
+    pub fn stopped_for(&self, limit: std::time::Duration) -> Result<bool> {
+        let now = OffsetDateTime::now_utc().unix_timestamp();
+        let long_ago = |at: i64| now - at > limit.as_secs() as i64;
+        let Some(declared) = collector_declared_at() else {
+            return Ok(false);
+        };
+        Ok(long_ago(declared)
+            && self.awake_since_collection()? > limit
+            && self
+                .latest()?
+                .is_none_or(|sample| long_ago(sample.machine.end)))
+    }
+
+    fn collection_path(&self) -> PathBuf {
+        self.directory.join("collected.json")
     }
 
     pub(crate) fn state_path(&self) -> PathBuf {

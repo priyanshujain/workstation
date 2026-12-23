@@ -20,6 +20,15 @@ pub use collector::collect;
 pub use combine::combine;
 pub use history::{Failure, History, system_directory};
 pub use recording::{Peaks, RecordedApp, Recording, RecordingReport, Recordings};
+fn boot_and_awake_ns() -> anyhow::Result<(String, u64)> {
+    #[cfg(target_os = "macos")]
+    return macos::boot_and_awake_ns();
+    #[cfg(target_os = "linux")]
+    return linux::boot_and_awake_ns();
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    anyhow::bail!("usage collection does not support this operating system yet")
+}
+
 pub fn quittable_programs() -> std::collections::BTreeSet<String> {
     #[cfg(target_os = "macos")]
     return macos::quittable_programs();

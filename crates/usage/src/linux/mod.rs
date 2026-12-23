@@ -17,10 +17,17 @@ use crate::snapshot::Snapshot;
 pub use units::quittable_programs;
 pub use work::works_unattended;
 
+fn boot_session() -> Result<String> {
+    let id = read(Path::new("/proc/sys/kernel/random/boot_id"))?;
+    Ok(id.trim().to_string())
+}
+
+pub fn boot_and_awake_ns() -> Result<(String, u64)> {
+    Ok((boot_session()?, machine::clock()?.awake_ns))
+}
+
 pub fn snapshot(known: Option<&Snapshot>) -> Result<Snapshot> {
-    let boot = read(Path::new("/proc/sys/kernel/random/boot_id"))?
-        .trim()
-        .to_string();
+    let boot = boot_session()?;
     let known = known.filter(|earlier| earlier.boot == boot);
     let clock = machine::clock()?;
     let found = units::units(known)?;

@@ -55,6 +55,10 @@ pub fn snapshot(known: Option<&Snapshot>) -> Result<Snapshot> {
     })
 }
 
+pub fn boot_and_awake_ns() -> Result<(String, u64)> {
+    Ok((machine::boot_session()?, machine::clock()?.awake_ns))
+}
+
 pub fn ticks_to_ns(ticks: u64) -> u64 {
     let mut timebase = Timebase::default();
     // SAFETY: the call only writes the structure it is given.
