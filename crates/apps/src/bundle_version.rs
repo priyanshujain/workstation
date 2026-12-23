@@ -37,12 +37,11 @@ impl BundleVersion {
         if version == "latest" {
             return None;
         }
-        match compare_versions(&self.short, version) {
+        match compare_versions(without_zeros(&self.short), without_zeros(version)) {
             Ordering::Greater => Some(true),
-            Ordering::Equal => Some(self.build_reaches(release_build)),
+            Ordering::Equal => self.build_reaches(release_build),
             Ordering::Less => match version.strip_prefix(&format!("{}.", self.short)) {
                 None => Some(false),
-                Some(rest) if rest.chars().all(|c| matches!(c, '0' | '.')) => Some(true),
                 Some(_) => self
                     .longer_build()
                     .map(|build| compare_versions(build, version) != Ordering::Less),
@@ -56,17 +55,27 @@ impl BundleVersion {
             .filter(|build| build.starts_with(&format!("{}.", self.short)))
     }
 
-    fn build_reaches(&self, release_build: Option<&str>) -> bool {
-        let is_number = |text: &str| text.bytes().all(|byte| byte.is_ascii_digit());
-        match (self.build.as_deref(), release_build) {
-            (Some(build), Some(release))
-                if is_number(build) && is_number(release) && build.len() == release.len() =>
-            {
-                build >= release
-            }
-            _ => true,
-        }
+    fn build_reaches(&self, release_build: Option<&str>) -> Option<bool> {
+        let number = |text: &str| text.parse::<u64>().ok();
+        let Some((build, release)) = self
+            .build
+            .as_deref()
+            .and_then(number)
+            .zip(release_build.and_then(number))
+        else {
+            return Some(true);
+        };
+        let same_scheme = build.max(1).ilog10() == release.max(1).ilog10();
+        (build >= release || same_scheme).then_some(build >= release)
     }
+}
+
+fn without_zeros(version: &str) -> &str {
+    let mut version = version;
+    while let Some(shorter) = version.strip_suffix(".0") {
+        version = shorter;
+    }
+    version
 }
 
 #[cfg(test)]
@@ -101,7 +110,8 @@ mod tests {
     fn the_part_after_a_comma_counts_only_when_it_is_the_same_kind_of_build() {
         assert_eq!(reaches("4.2", "3400", "4.2,3500"), Some(false));
         assert_eq!(reaches("4.2", "3500", "4.2,3500"), Some(true));
-        assert_eq!(reaches("4.2", "1", "4.2,3500"), Some(true));
+        assert_eq!(reaches("4.2", "9999", "4.2,10000"), None);
+        assert_eq!(reaches("4.2.0", "3400", "4.2,3500"), Some(false));
         assert_eq!(reaches("4.2", "3500", "4.2,9f8e7d"), Some(true));
     }
 }
