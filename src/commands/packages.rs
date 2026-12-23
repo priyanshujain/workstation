@@ -1,6 +1,8 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::path::Path;
 
 use anyhow::{Result, bail};
+use apps::bundle_version::BundleVersion;
 use console::style;
 use disk::cleanup::Size;
 use disk::util::format_size;
@@ -51,7 +53,9 @@ impl Inventory {
         let runner = SystemCommandRunner::new();
         eprintln!("Reading Homebrew packages...");
         let mut packages = info::fetch_installed(&runner)?;
-        info::attach_sizes(&info::brew_prefix(&runner)?, &mut packages);
+        let prefix = info::brew_prefix(&runner)?;
+        info::attach_sizes(&prefix, &mut packages);
+        show_bundle_versions(&prefix, &mut packages);
         let declared = Declared::load(target)?;
         let dependents = dependents_map(&packages);
         Ok(Self {
@@ -92,6 +96,21 @@ impl Inventory {
             .iter()
             .filter(|name| !installed(PkgKind::Cask, name));
         brews.chain(casks).cloned().collect()
+    }
+}
+
+fn show_bundle_versions(prefix: &Path, packages: &mut [InstalledPackage]) {
+    let bundles = apps::bundle::installed();
+    for cask in apps::cask::installed(prefix) {
+        let version = cask
+            .main_app(&bundles)
+            .and_then(|app| BundleVersion::read(&app.path));
+        let package = packages
+            .iter_mut()
+            .find(|package| package.kind == PkgKind::Cask && package.name == cask.token);
+        if let (Some(version), Some(package)) = (version, package) {
+            package.version = Some(version.shown().to_string());
+        }
     }
 }
 
