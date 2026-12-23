@@ -40,6 +40,7 @@ pub struct KindShare {
     pub name: String,
     pub size: Amount,
     verdict: &'static str,
+    notes: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -98,6 +99,7 @@ impl Measurement {
                     size: Amount::new(line.size),
                     verdict: line.recovery.label(),
                     name: line.name,
+                    notes: line.notes,
                 })
                 .collect(),
         }

@@ -33,7 +33,9 @@ function kindRow(kind, index, go) {
   swatch.dataset.slot = slotOf(index)
   const verdict = make('span', 'verdict', VERDICTS[kind.verdict] ?? kind.verdict)
   verdict.dataset.verdict = kind.verdict
-  node.append(swatch, make('span', 'label', kind.name), verdict, make('span', 'value amount', kind.size.text), icon('chevron', 'chevron'))
+  const label = make('span', 'label', kind.name)
+  if (kind.notes?.length) label.append(make('small', null, kind.notes.join(', ')))
+  node.append(swatch, label, verdict, make('span', 'value amount', kind.size.text), icon('chevron', 'chevron'))
   node.addEventListener('click', () => go(`disk-${kind.name}`))
   return node
 }
