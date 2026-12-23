@@ -104,7 +104,9 @@ fn respond(
         Request::OpenTabs => json(OpenTabs::read()),
         Request::Displays => json(apps::displays()?),
         Request::BackupSets => json(BackupSets::read()),
-        Request::UpdatesReport => json(UpdatesReport::load()),
+        Request::UpdatesReport => {
+            json(UpdatesReport::load().map_err(|error| format!("{error:#}"))?)
+        }
         Request::TaskRows => {
             json(task_rows::read(&Places::default()).map_err(|error| format!("{error:#}"))?)
         }
