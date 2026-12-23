@@ -70,26 +70,18 @@ pub fn declared(kind: &str) -> BTreeSet<String> {
         .collect()
 }
 
-pub fn prefix() -> PathBuf {
-    std::env::var_os("HOMEBREW_PREFIX")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(if cfg!(target_arch = "aarch64") {
-                "/opt/homebrew"
-            } else {
-                "/usr/local"
-            })
-        })
-}
-
 fn kegs() -> Vec<(String, PathBuf)> {
-    std::fs::read_dir(prefix().join("Cellar"))
+    std::fs::read_dir(apps::brew::prefix().join("Cellar"))
         .into_iter()
         .flatten()
         .flatten()
         .map(|entry| entry.file_name().to_string_lossy().into_owned())
         .filter_map(|name| {
-            let keg = prefix().join("opt").join(&name).canonicalize().ok()?;
+            let keg = apps::brew::prefix()
+                .join("opt")
+                .join(&name)
+                .canonicalize()
+                .ok()?;
             Some((name, keg))
         })
         .collect()

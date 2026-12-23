@@ -1,10 +1,9 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use apps::bundle::{self, AppBundle};
+use apps::cask::Cask;
 use serde::Deserialize;
-use serde_json::Value;
 
 use crate::app_detail::{self, DefaultAppRules};
 use crate::app_record::{AppRef, DefaultApp, Inventory, Listed, Replacement, by_types, in_order};
@@ -34,10 +33,9 @@ struct HomeActivation {
     steps: Vec<ActivationStep>,
 }
 
-struct Cask {
-    token: String,
+struct DeclaredCask {
+    cask: Cask,
     declared: bool,
-    names: BTreeSet<String>,
 }
 
 pub fn read() -> Inventory {
@@ -45,7 +43,7 @@ pub fn read() -> Inventory {
     let checks: BTreeMap<String, String> = config("checks.json", &mut problems);
     let casks = casks();
     let activation = HomeActivation::read(&mut problems);
-    let bundles = installed();
+    let bundles = bundle::installed();
     let by_id: BTreeMap<String, &AppBundle> = bundles
         .iter()
         .filter_map(|app| Some((app.bundle_id.clone()?.to_lowercase(), app)))
@@ -97,25 +95,9 @@ fn owner(name: &str, installed: &[AppBundle]) -> Option<AppRef> {
         .map(of_bundle)
 }
 
-fn installed() -> Vec<AppBundle> {
-    let mut found: Vec<AppBundle> = bundle::search_dirs()
-        .iter()
-        .flat_map(|folder| std::fs::read_dir(folder).into_iter().flatten().flatten())
-        .map(|entry| entry.path())
-        .filter(|path| path.extension().is_some_and(|extension| extension == "app"))
-        .filter(|path| {
-            path.file_name()
-                .is_some_and(|name| !name.to_string_lossy().starts_with('.'))
-        })
-        .map(|path| AppBundle::read(&path))
-        .collect();
-    found.sort_by_key(|app| app.name.to_lowercase());
-    found
-}
-
 fn describe(
     app: &AppBundle,
-    casks: &[Cask],
+    casks: &[DeclaredCask],
     activation: &HomeActivation,
     checks: &BTreeMap<String, String>,
     xcode: &XcodeConfig,
@@ -125,7 +107,7 @@ fn describe(
         .parent()
         .and_then(Path::file_name)
         .map(|name| name.to_string_lossy());
-    let cask = casks.iter().find(|cask| claims(cask, app));
+    let cask = casks.iter().find(|found| found.cask.claims(app));
     let slug = apps::brew::slug(&app.name);
     let (source, detail) = if app.is_nix_managed() {
         let source = if folder.as_deref() == Some("Home Manager Apps") {
@@ -134,8 +116,8 @@ fn describe(
             "nix-darwin"
         };
         (source, None)
-    } else if let Some(cask) = cask {
-        let source = if cask.declared { "cask" } else { "undeclared" };
+    } else if let Some(DeclaredCask { cask, declared }) = cask {
+        let source = if *declared { "cask" } else { "undeclared" };
         (source, Some(format!("Homebrew cask {}", cask.token)))
     } else if let Some(step) = activation.step_naming(app) {
         ("home-activation", Some(format!("Activation {}", step.name)))
@@ -256,112 +238,13 @@ fn read_script(path: &str) -> Option<String> {
     std::fs::read_to_string(path).ok()
 }
 
-fn claims(cask: &Cask, app: &AppBundle) -> bool {
-    let file = format!("{}.app", app.name);
-    if cask.names.contains(&file)
-        || apps::brew::match_cask(&app.name, std::slice::from_ref(&cask.token)).is_some()
-    {
-        return true;
-    }
-    let Some(id) = app.bundle_id.as_deref() else {
-        return false;
-    };
-    cask.names.iter().any(|name| {
-        name == id || (name.matches('.').count() >= 2 && id.starts_with(&format!("{name}.")))
-    })
-}
-
-fn casks() -> Vec<Cask> {
+fn casks() -> Vec<DeclaredCask> {
     let declared = brew_formulae::declared("cask");
-    let room = brew_formulae::prefix().join("Caskroom");
-    let Ok(entries) = std::fs::read_dir(&room) else {
-        return Vec::new();
-    };
-    entries
-        .flatten()
-        .map(|entry| entry.file_name().to_string_lossy().into_owned())
-        .filter(|token| !token.starts_with('.'))
-        .map(|token| Cask {
-            names: receipt_names(&room.join(&token).join(".metadata/INSTALL_RECEIPT.json")),
-            declared: declared.contains(&token),
-            token,
-        })
-        .collect()
-}
-
-fn receipt_names(receipt: &Path) -> BTreeSet<String> {
-    let mut names = BTreeSet::new();
-    let mut packages = BTreeSet::new();
-    if let Some(receipt) = std::fs::read_to_string(receipt)
-        .ok()
-        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
-    {
-        collect_strings(
-            receipt.get("uninstall_artifacts").unwrap_or(&Value::Null),
-            false,
-            &mut names,
-            &mut packages,
-        );
-    }
-    names.extend(packages.iter().flat_map(|package| packaged_apps(package)));
-    names
-}
-
-fn collect_strings(
-    value: &Value,
-    package: bool,
-    names: &mut BTreeSet<String>,
-    packages: &mut BTreeSet<String>,
-) {
-    match value {
-        Value::String(text) => {
-            names.insert(text.clone());
-            if package {
-                packages.insert(text.clone());
-            }
-        }
-        Value::Array(values) => values
-            .iter()
-            .for_each(|value| collect_strings(value, package, names, packages)),
-        Value::Object(fields) => {
-            for (key, value) in fields {
-                if !matches!(
-                    key.as_str(),
-                    "trash" | "rmdir" | "delete" | "script" | "early_script"
-                ) {
-                    collect_strings(value, key == "pkgutil", names, packages);
-                }
-            }
-        }
-        _ => {}
-    }
-}
-
-fn packaged_apps(package: &str) -> BTreeSet<String> {
-    let run = |arguments: &[&str]| {
-        Command::new("/usr/sbin/pkgutil")
-            .args(arguments)
-            .output()
-            .ok()
-            .filter(|output| output.status.success())
-            .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
-            .unwrap_or_default()
-    };
-    let info = run(&["--pkg-info", package]);
-    let Some(location) = info
-        .lines()
-        .find_map(|line| line.strip_prefix("location: "))
-    else {
-        return BTreeSet::new();
-    };
-    run(&["--files", package])
-        .lines()
-        .filter_map(|file| {
-            Path::new(location)
-                .join(file)
-                .components()
-                .map(|part| part.as_os_str().to_string_lossy().into_owned())
-                .find(|part| part.ends_with(".app"))
+    apps::cask::installed(&apps::brew::prefix())
+        .into_iter()
+        .map(|cask| DeclaredCask {
+            declared: declared.contains(&cask.token),
+            cask,
         })
         .collect()
 }
