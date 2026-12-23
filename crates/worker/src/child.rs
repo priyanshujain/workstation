@@ -100,6 +100,20 @@ pub fn alive(status: &Status) -> bool {
     command_line(pid).is_some_and(|command| command.contains(program))
 }
 
+pub fn gone(status: &Status) -> bool {
+    if status.started.is_none() || alive(status) {
+        return false;
+    }
+    let Some(pid) = status.pid else {
+        return true;
+    };
+    if command_line(pid).is_some_and(|command| !command.is_empty()) {
+        return true;
+    }
+    // SAFETY: signal 0 only asks whether the process exists.
+    i32::try_from(pid).map_or(true, |pid| unsafe { libc::kill(pid, 0) } != 0)
+}
+
 #[cfg(target_os = "macos")]
 fn command_line(pid: u32) -> Option<String> {
     let mut query = [
