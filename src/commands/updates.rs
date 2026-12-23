@@ -1,27 +1,55 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use anyhow::Result;
+use anyhow::{Result, bail};
 use console::style;
-use updates::{Part, UpdatesReport};
+use updates::{Part, Pending, UpdatesReport};
 
 use super::apply::Target;
 use super::{advisories, deadline, outdated, vulnerabilities};
 
 pub fn check(flake: &str) -> Result<()> {
     use_login_path();
-    let report = std::thread::scope(|scope| {
-        let inputs = scope.spawn(|| flake_inputs(flake));
-        let packages = scope.spawn(|| outdated::outdated_packages(flake));
+    let target = &Target::parse(flake)?;
+    let checked_at = now();
+    let mut report = std::thread::scope(|scope| {
         let vulnerabilities = scope.spawn(vulnerabilities::scan);
-        let advisories = scope.spawn(|| advisories::check(flake));
+        let advisories = scope.spawn(|| advisories::check(&target.flake));
         UpdatesReport {
-            checked_at: now(),
-            inputs: joined(inputs.join()),
-            packages: joined(packages.join()),
-            vulnerabilities: joined(vulnerabilities.join()),
-            advisories: joined(advisories.join()),
+            checked_at,
+            pending: outdated::check(target),
+            vulnerabilities: outdated::joined(vulnerabilities),
+            advisories: outdated::joined(advisories),
         }
     });
+    if let Ok(Some(saved)) = UpdatesReport::load()
+        && saved.pending.checked_at > report.pending.checked_at
+    {
+        report.pending = saved.pending;
+    }
+    report.save()?;
+    summarize(&report);
+    Ok(())
+}
+
+pub fn refresh(target: &Target) {
+    if let Err(error) = refresh_pending(target) {
+        println!("  updates not refreshed: {error:#}");
+    }
+}
+
+fn refresh_pending(target: &Target) -> Result<()> {
+    if UpdatesReport::load()?.is_none() {
+        return Ok(());
+    }
+    println!("{} {}", style("→").cyan(), style("updates").bold());
+    let pending = outdated::check(target);
+    if let Part::Failed { error } = &pending.inputs {
+        bail!("{error}");
+    }
+    let Some(mut report) = UpdatesReport::load()? else {
+        return Ok(());
+    };
+    report.pending = pending;
     report.save()?;
     summarize(&report);
     Ok(())
@@ -37,90 +65,53 @@ fn use_login_path() {
     deadline::use_search_path(path);
 }
 
-fn flake_inputs(flake: &str) -> Result<(Vec<updates::Input>, Vec<String>)> {
-    let mut checked = Vec::new();
-    let mut errors = Vec::new();
-    for input in outdated::inputs(&Target::flake(flake)?)? {
-        match input.latest {
-            Ok(latest) => checked.push(updates::Input {
-                current: latest == input.locked,
-                name: input.name,
-                locked: input.locked,
-                latest,
-            }),
-            Err(error) => errors.push(format!("{}: {error:#}", input.name)),
-        }
-    }
-    if checked.is_empty() && !errors.is_empty() {
-        anyhow::bail!("{}", errors.join("; "));
-    }
-    Ok((checked, errors))
-}
-
-fn joined<T>(outcome: std::thread::Result<Result<(T, Vec<String>)>>) -> Part<T> {
-    outcome
-        .unwrap_or_else(|_| Err(anyhow::anyhow!("the check crashed")))
-        .into()
-}
-
 fn summarize(report: &UpdatesReport) {
-    let behind = match &report.inputs {
-        Part::Checked { items, .. } => format!(
-            "{} of {} inputs behind",
-            items.iter().filter(|input| !input.current).count(),
-            items.len()
-        ),
-        Part::Failed { error } => format!("inputs failed: {error}"),
-    };
+    let pending = &report.pending;
     println!(
-        "{behind}; {}; {}; {}",
-        count(&report.packages, "outdated packages"),
-        count(&report.vulnerabilities, "vulnerable Nix packages"),
-        count(&report.advisories, "tools with advisories")
+        "{}; {}; {}; {}",
+        count(&pending.inputs, pending.behind().count(), "inputs behind"),
+        count(
+            &pending.packages,
+            pending.packages.items().len(),
+            "packages with updates"
+        ),
+        count(
+            &report.vulnerabilities,
+            report.vulnerable_packages(),
+            "vulnerable Nix packages"
+        ),
+        count(
+            &report.advisories,
+            report.advisories.items().len(),
+            "tools with advisories"
+        )
     );
+    if let Some(Part::Checked { items, .. }) = &pending.configuration {
+        items.iter().for_each(|change| println!("{}", change.title));
+    }
 }
 
-fn count<T>(part: &Part<Vec<T>>, what: &str) -> String {
+fn count<T>(part: &Part<Vec<T>>, amount: usize, what: &str) -> String {
     match part {
-        Part::Checked { items, skipped } if skipped.is_empty() => {
-            format!("{} {what}", items.len())
-        }
-        Part::Checked { items, skipped } => {
-            format!("{} {what} ({} skipped)", items.len(), skipped.len())
+        Part::Checked { skipped, .. } if skipped.is_empty() => format!("{amount} {what}"),
+        Part::Checked { skipped, .. } => {
+            format!("{amount} {what} ({} skipped)", skipped.len())
         }
         Part::Failed { error } => format!("{what} failed: {error}"),
     }
 }
 
 pub fn show() -> Result<()> {
-    let Some(report) = UpdatesReport::load() else {
+    let Some(report) = UpdatesReport::load()? else {
         println!("No report yet; wsctl updates check writes one");
         return Ok(());
     };
-    println!(
-        "{}",
-        style(format!(
-            "Checked {} ago",
-            worker::span(now().saturating_sub(report.checked_at))
-        ))
-        .dim()
-    );
-    section("Flake inputs", &report.inputs, |input| {
-        (!input.current).then(|| {
-            format!(
-                "{:<20} {} → {}",
-                input.name,
-                short(&input.locked),
-                short(&input.latest)
-            )
-        })
-    });
-    section("Packages", &report.packages, |package| {
-        Some(format!(
-            "{:<20} {} → {}",
-            package.name, package.installed, package.latest
-        ))
-    });
+    print_age("Checked", report.pending_checked_at());
+    print_pending(&report.pending);
+    if report.pending_checked_at() != report.checked_at {
+        println!();
+        print_age("Advisories and vulnerabilities checked", report.checked_at);
+    }
     section("Advisories", &report.advisories, |advisory| {
         let fix = match (&advisory.waiting_on, &advisory.fixed) {
             (Some(source), _) => format!(" (waiting on {source})"),
@@ -151,6 +142,50 @@ pub fn show() -> Result<()> {
     Ok(())
 }
 
+pub fn print_pending(pending: &Pending) {
+    if let Some(configuration) = &pending.configuration {
+        section("Configuration", configuration, |change| {
+            Some(format!(
+                "{}. {}{}",
+                change.title,
+                change.detail,
+                advice(Some(&change.action))
+            ))
+        });
+    }
+    section("Flake inputs", &pending.inputs, |input| {
+        (!input.current).then(|| {
+            format!(
+                "{:<20} {} → {}{}",
+                input.name,
+                short(&input.locked),
+                short(&input.latest),
+                advice(input.action.as_deref())
+            )
+        })
+    });
+    section("Packages", &pending.packages, |package| {
+        Some(format!(
+            "{:<20} {} → {}{}",
+            package.name,
+            package.installed,
+            package.latest,
+            advice(package.action.as_deref())
+        ))
+    });
+}
+
+fn advice(action: Option<&str>) -> String {
+    action
+        .map(|action| format!("  {}", style(action).dim()))
+        .unwrap_or_default()
+}
+
+fn print_age(what: &str, at: u64) {
+    let age = worker::span(now().saturating_sub(at));
+    println!("{}", style(format!("{what} {age} ago")).dim());
+}
+
 fn section<T>(title: &str, part: &Part<Vec<T>>, line: impl Fn(&T) -> Option<String>) {
     println!();
     println!("{}", style(title).bold());
@@ -179,7 +214,7 @@ fn short(rev: &str) -> &str {
     &rev[..rev.len().min(7)]
 }
 
-fn now() -> u64 {
+pub fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_secs())
