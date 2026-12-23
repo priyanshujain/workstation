@@ -92,7 +92,13 @@ impl Host {
 fn resolved_url(target: &Target) -> Result<String> {
     let raw = deadline::output(
         "nix",
-        &["flake", "metadata", "--json", &target.flake],
+        &[
+            "flake",
+            "metadata",
+            "--no-write-lock-file",
+            "--json",
+            &target.flake,
+        ],
         LIMIT,
     )?;
     let metadata: serde_json::Value = serde_json::from_str(&raw)?;

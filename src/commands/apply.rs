@@ -52,7 +52,14 @@ fn default_host(flake: &str) -> Result<String> {
     let attr = format!("{flake}#{configurations}");
     let Ok(raw) = super::deadline::output(
         "nix",
-        &["eval", "--json", &attr, "--apply", "builtins.attrNames"],
+        &[
+            "eval",
+            "--no-write-lock-file",
+            "--json",
+            &attr,
+            "--apply",
+            "builtins.attrNames",
+        ],
         std::time::Duration::from_secs(300),
     ) else {
         return Ok(hostname);
@@ -159,7 +166,10 @@ pub fn sync(target: &Target, pins: Option<Pins>, named: &[String], dry_run: bool
 
 pub fn switch(target: &Target) -> Result<()> {
     run_apply(target, false)?;
-    wsctl_core::applied::record().context("could not record the apply")
+    if let Err(error) = wsctl_core::applied::record() {
+        println!("  could not record when this apply finished: {error}");
+    }
+    Ok(())
 }
 
 fn collect_garbage() {
