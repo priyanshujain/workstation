@@ -338,9 +338,6 @@ func settle(ctx context.Context, mirror session, wanted need) error {
 	if err := flushAll(ctx, mirror.name); err != nil {
 		return err
 	}
-	if err := protectPrivate(ctx, mirror.local, mirror.remote); err != nil {
-		return err
-	}
 	if err := runFor(ctx, "mutagen", "sync", "pause", mirror.name); err != nil {
 		return err
 	}
@@ -449,7 +446,7 @@ func createMirrors(ctx context.Context, roots map[string]string) (func(), error)
 	return release, nil
 }
 
-func resumeMirrors(ctx context.Context, id string, starts bool) (func(), error) {
+func resumeMirrors(ctx context.Context, id string) (func(), error) {
 	mounted, err := boundFolders(ctx, id)
 	if err != nil {
 		return nil, err
@@ -474,7 +471,7 @@ func resumeMirrors(ctx context.Context, id string, starts bool) (func(), error) 
 	release := claim(names)
 	ctx, cancel := context.WithTimeout(ctx, longestFlush)
 	defer cancel()
-	err = inParallel(names, func(name string) error { return useMirror(ctx, used[name], starts) })
+	err = inParallel(names, func(name string) error { return useMirror(ctx, used[name]) })
 	if err != nil {
 		release()
 		return nil, err
@@ -541,35 +538,35 @@ func createMirror(ctx context.Context, name, local, remote string) error {
 	}
 	if !slices.ContainsFunc(sessions, func(mirror session) bool { return mirror.name == name }) {
 		parent := remote
-		fileMode := "0644"
 		if info, err := os.Stat(local); err != nil || !info.IsDir() {
 			parent = filepath.Dir(remote)
-			if err == nil && isPrivate(info) {
-				fileMode = "0600"
-			}
 		}
-		if err := runFor(ctx, "ssh", remoteHost, "mkdir -p "+quoted(parent)); err != nil {
+		if err := runFor(ctx, "ssh", remoteHost, "mkdir -p "+quoted(parent)+" && "+closeHome()); err != nil {
 			return err
 		}
 		if err := runFor(ctx, "mutagen", "sync", "create", "--name", name, "--label", sessionLabel,
-			"--sync-mode", "two-way-resolved", "--default-file-mode", "0644", "--default-file-mode-beta", fileMode,
-			"--default-directory-mode", "0755", local, remoteHost+":"+remote); err != nil {
+			"--sync-mode", "two-way-resolved", "--default-file-mode", "0644", "--default-directory-mode", "0755",
+			local, remoteHost+":"+remote); err != nil {
 			return err
 		}
 	}
-	return refresh(ctx, name, local, remote, true)
+	return refresh(ctx, name)
 }
 
-func useMirror(ctx context.Context, mirror session, starts bool) error {
+func useMirror(ctx context.Context, mirror session) error {
+	if !exists(mirror.local) {
+		log.Printf("%s is gone from the Mac, so its container keeps the copy on %s", mirror.local, remoteHost)
+		return nil
+	}
 	done, err := working(ctx, mirror.name)
 	if err != nil {
 		return err
 	}
 	defer done()
-	return refresh(ctx, mirror.name, mirror.local, mirror.remote, starts)
+	return refresh(ctx, mirror.name)
 }
 
-func refresh(ctx context.Context, name, local, remote string, starts bool) error {
+func refresh(ctx context.Context, name string) error {
 	sessions, err := listSessions()
 	if err != nil {
 		return err
@@ -581,44 +578,12 @@ func refresh(ctx context.Context, name, local, remote string, starts bool) error
 			}
 		}
 	}
-	if err := runFor(ctx, "mutagen", "sync", "flush", name); err != nil {
-		return err
-	}
-	if starts {
-		return protectPrivate(ctx, local, remote)
-	}
-	return nil
+	return runFor(ctx, "mutagen", "sync", "flush", name)
 }
 
-func isPrivate(info os.FileInfo) bool {
-	return info.Mode().IsRegular() && info.Mode().Perm()&0o077 == 0
-}
-
-func privateFiles(local, remote string) []string {
-	var found []string
-	filepath.WalkDir(local, func(path string, entry os.DirEntry, err error) error {
-		if err != nil || !entry.Type().IsRegular() {
-			return nil
-		}
-		if info, err := entry.Info(); err == nil && isPrivate(info) {
-			found = append(found, remote+strings.TrimPrefix(path, local))
-		}
-		return nil
-	})
-	return found
-}
-
-func protectPrivate(ctx context.Context, local, remote string) error {
-	files := privateFiles(local, remote)
-	if len(files) == 0 {
-		return nil
-	}
-	protect := exec.CommandContext(ctx, "ssh", remoteHost, `xargs -0 sh -c 'for f; do [ ! -f "$f" ] || [ -L "$f" ] || chmod go-rwx "$f"; done' sh`)
-	protect.Stdin = strings.NewReader(strings.Join(files, "\x00"))
-	if output, err := protect.CombinedOutput(); err != nil {
-		return fmt.Errorf("cannot make private files of %s private on %s: %v: %s", local, remoteHost, err, strings.TrimSpace(string(output)))
-	}
-	return nil
+func closeHome() string {
+	folder := quoted(home)
+	return `{ [ ! -O ` + folder + ` ] || [ "$HOME" = ` + folder + ` ] || chmod 700 ` + folder + `; }`
 }
 
 func quoted(path string) string {

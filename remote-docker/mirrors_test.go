@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -105,16 +106,41 @@ func TestOnlyAnUnknownContainerNeedsNoSync(t *testing.T) {
 	}
 }
 
-func TestPrivateFilesAreFoundWithTheirPathOnTheHost(t *testing.T) {
-	local := t.TempDir()
-	os.WriteFile(filepath.Join(local, "secret"), nil, 0o600)
-	os.WriteFile(filepath.Join(local, "open"), nil, 0o644)
-	os.Symlink("secret", filepath.Join(local, "link"))
-	if found := privateFiles(local, "/copy"); !slices.Equal(found, []string{"/copy/secret"}) {
-		t.Errorf("found %v", found)
+func TestAContainerGoesOnWhenItsFolderLeftTheMac(t *testing.T) {
+	remoteHost = "host"
+	holds = map[string]*hold{}
+	folder := filepath.Join(t.TempDir(), "project")
+	failing := filepath.Join(t.TempDir(), "mutagen")
+	os.WriteFile(failing, []byte("#!/bin/sh\n[ \"$2\" = list ] && echo '[]' && exit 0\nexit 1\n"), 0o755)
+	t.Setenv("PATH", filepath.Dir(failing)+":/usr/bin:/bin")
+	mirror := session{name: "host-1", local: folder, remote: folder}
+	if err := useMirror(context.Background(), mirror); err != nil {
+		t.Errorf("a folder that is gone stopped its container: %v", err)
 	}
-	if found := privateFiles(filepath.Join(local, "secret"), "/copy/one"); !slices.Equal(found, []string{"/copy/one"}) {
-		t.Errorf("a single file gave %v", found)
+	os.Mkdir(folder, 0o755)
+	if err := useMirror(context.Background(), mirror); err == nil {
+		t.Error("a folder that exists and cannot sync was ignored")
+	}
+}
+
+func TestOnlyTheCopiedHomeIsClosed(t *testing.T) {
+	folder := t.TempDir()
+	home = filepath.Join(folder, "it's me")
+	os.Mkdir(home, 0o755)
+	mode := func(actualHome string) os.FileMode {
+		command := exec.Command("sh", "-c", closeHome())
+		command.Env = []string{"HOME=" + actualHome, "PATH=/usr/bin:/bin"}
+		if output, err := command.CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", err, output)
+		}
+		info, _ := os.Stat(home)
+		return info.Mode().Perm()
+	}
+	if found := mode(home); found != 0o755 {
+		t.Errorf("the account's own home became %o", found)
+	}
+	if found := mode("/home/other"); found != 0o700 {
+		t.Errorf("the copied home is %o", found)
 	}
 }
 

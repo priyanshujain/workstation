@@ -141,6 +141,9 @@ func superviseTunnel() {
 }
 
 func watchContainers(ctx context.Context) {
+	if err := runFor(ctx, "ssh", remoteHost, closeHome()); err != nil && ctx.Err() == nil {
+		log.Printf("%s on %s may be open to other accounts: %v", home, remoteHost, err)
+	}
 	for ctx.Err() == nil {
 		syncPorts()
 		request, _ := http.NewRequestWithContext(ctx, http.MethodGet,
@@ -282,7 +285,7 @@ func serve(w http.ResponseWriter, r *http.Request) {
 			defer release()
 		} else if match := usePath.FindStringSubmatch(r.URL.Path); match != nil {
 			started = match[3] != "exec"
-			release, err := resumeMirrors(r.Context(), match[2], started)
+			release, err := resumeMirrors(r.Context(), match[2])
 			if err != nil {
 				fail(w, http.StatusInternalServerError, err)
 				return
