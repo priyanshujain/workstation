@@ -1,4 +1,4 @@
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Result, bail};
 use console::style;
@@ -6,6 +6,8 @@ use updates::{Part, Pending, UpdatesReport};
 
 use super::apply::Target;
 use super::{advisories, deadline, outdated, vulnerabilities};
+
+const REFRESH_LIMIT: Duration = Duration::from_secs(120);
 
 pub fn check(flake: &str) -> Result<()> {
     use_login_path();
@@ -42,6 +44,7 @@ fn refresh_pending(target: &Target) -> Result<()> {
         return Ok(());
     }
     println!("{} {}", style("→").cyan(), style("updates").bold());
+    deadline::finish_all_within(REFRESH_LIMIT);
     let pending = outdated::check(target);
     if let Part::Failed { error } = &pending.inputs {
         bail!("{error}");
