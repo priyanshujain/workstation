@@ -12,7 +12,7 @@ use crate::child;
 use crate::config::{Config, Task};
 use crate::history::{self, Run};
 use crate::schedule::{self, Watch};
-use crate::status::Status;
+use crate::status::{Status, awake_seconds};
 
 const TICK: Duration = Duration::from_secs(1);
 const STABLE_SECS: u64 = 60;
@@ -173,6 +173,7 @@ impl Slot {
         self.status = Status {
             started: Some(now),
             program: Some(self.task.command[0].clone()),
+            started_awake: awake_seconds(),
             ..Status::default()
         };
         match child::spawn(&self.task, &places.log(name)) {

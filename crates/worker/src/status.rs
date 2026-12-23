@@ -1,4 +1,5 @@
 use std::path::Path;
+use std::time::UNIX_EPOCH;
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
@@ -15,6 +16,7 @@ pub struct Status {
     pub message: Option<String>,
     pub pid: Option<u32>,
     pub program: Option<String>,
+    pub started_awake: Option<u64>,
 }
 
 impl Status {
@@ -50,20 +52,52 @@ pub struct Entry {
     pub name: String,
     pub task: Task,
     pub phase: Phase,
+    pub awake_for: Option<u64>,
+    pub declared: Option<u64>,
 }
 
 pub fn entries(places: &Places) -> Result<Vec<Entry>> {
     if !places.config.exists() {
         return Ok(Vec::new());
     }
+    let declared = std::fs::symlink_metadata(&places.config)
+        .and_then(|link| link.modified())
+        .ok()
+        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+        .map(|since| since.as_secs());
     Ok(Config::load(&places.config)?
         .tasks
         .into_iter()
         .map(|(name, task)| {
-            let phase = phase(&Status::load(&places.status(&name)));
-            Entry { name, task, phase }
+            let status = Status::load(&places.status(&name));
+            Entry {
+                name,
+                task,
+                phase: phase(&status),
+                awake_for: awake_for(&status),
+                declared,
+            }
         })
         .collect())
+}
+
+fn awake_for(status: &Status) -> Option<u64> {
+    let started = status.started_awake.filter(|_| child::alive(status))?;
+    Some(awake_seconds()?.saturating_sub(started))
+}
+
+pub fn awake_seconds() -> Option<u64> {
+    #[cfg(target_os = "macos")]
+    const AWAKE: libc::clockid_t = libc::CLOCK_UPTIME_RAW;
+    #[cfg(not(target_os = "macos"))]
+    const AWAKE: libc::clockid_t = libc::CLOCK_MONOTONIC;
+    let mut time = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: time is a valid timespec for the call to fill.
+    let read = unsafe { libc::clock_gettime(AWAKE, &mut time) } == 0;
+    read.then(|| u64::try_from(time.tv_sec).ok()).flatten()
 }
 
 fn phase(status: &Status) -> Phase {

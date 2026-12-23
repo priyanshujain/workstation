@@ -21,6 +21,10 @@ pub struct TaskRow {
     has_log: bool,
     schedule: String,
     command: Vec<String>,
+    #[serde(skip)]
+    pub awake_for: Option<u64>,
+    #[serde(skip)]
+    pub declared: Option<u64>,
 }
 
 pub fn now() -> u64 {
@@ -71,6 +75,8 @@ impl TaskRow {
             schedule: schedule(&entry.task),
             keeps_running: entry.task.keep_running,
             interval: entry.task.interval,
+            awake_for: entry.awake_for,
+            declared: entry.declared,
             name: entry.name,
             title: entry.task.title,
             description: entry.task.description,
