@@ -3,6 +3,7 @@ use std::process::Command;
 use std::time::{Duration, UNIX_EPOCH};
 
 use serde::Serialize;
+use updates::UpdatesReport;
 
 use crate::remembered::Remembered;
 
@@ -29,6 +30,7 @@ pub struct SystemInfo {
     wsctl_version: Option<String>,
     full_disk_access: Option<bool>,
     configuration: Configuration,
+    updates_checked: Option<u64>,
 }
 
 #[derive(Serialize, Clone)]
@@ -83,6 +85,10 @@ impl SystemInfo {
                 full_disk_access(app_version)
             },
             configuration: Configuration::read(),
+            updates_checked: UpdatesReport::load()
+                .ok()
+                .flatten()
+                .map(|report| report.pending_checked_at()),
         }
     }
 }
@@ -109,7 +115,7 @@ impl Configuration {
             commit,
             subject,
             committed,
-            applied: applied(),
+            applied: wsctl_core::applied::last().or_else(newest_profile),
         }
     }
 }
@@ -126,7 +132,7 @@ fn wsctl_version() -> Option<String> {
     )
 }
 
-fn applied() -> Option<u64> {
+fn newest_profile() -> Option<u64> {
     let user = std::env::var("USER").unwrap_or_default();
     [
         PathBuf::from(SYSTEM_PROFILES[0]),
@@ -137,10 +143,18 @@ fn applied() -> Option<u64> {
         )),
     ]
     .iter()
+    .filter(|profile| !never_activated(profile))
     .filter_map(|profile| std::fs::symlink_metadata(profile).ok()?.modified().ok())
     .max()
     .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
     .map(|elapsed| elapsed.as_secs())
+}
+
+fn never_activated(profile: &Path) -> bool {
+    let running = Path::new("/run/current-system");
+    cfg!(target_os = "macos")
+        && profile == Path::new(SYSTEM_PROFILES[0])
+        && running.canonicalize().ok() != profile.canonicalize().ok()
 }
 
 fn git() -> Option<PathBuf> {
