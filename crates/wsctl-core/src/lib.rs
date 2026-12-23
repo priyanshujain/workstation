@@ -1,5 +1,6 @@
 pub mod applied;
 pub mod command;
+pub mod deadline;
 pub mod error;
 pub mod home_patterns;
 pub mod packaged;

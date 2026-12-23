@@ -5,7 +5,6 @@ pub mod app;
 pub mod apply;
 pub mod audit;
 pub mod backup;
-pub mod deadline;
 #[cfg(target_os = "macos")]
 pub mod default_apps;
 pub mod disk;
@@ -40,3 +39,5 @@ pub mod xcode;
 pub mod xcodes_progress;
 #[cfg(target_os = "macos")]
 pub mod xcodes_session;
+
+pub use wsctl_core::deadline;

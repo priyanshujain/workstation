@@ -11,6 +11,7 @@ const POLL: Duration = Duration::from_millis(50);
 const DRAIN: Duration = Duration::from_secs(2);
 const LARGEST_OUTPUT: usize = 64 << 20;
 
+static FINISH_BY: OnceLock<Instant> = OnceLock::new();
 static SEARCH_PATH: OnceLock<OsString> = OnceLock::new();
 
 pub struct Finished {
@@ -37,7 +38,18 @@ pub fn search_path() -> OsString {
         .unwrap_or_default()
 }
 
+pub fn finish_all_within(limit: Duration) {
+    let _ = FINISH_BY.set(Instant::now() + limit);
+}
+
+pub fn left(limit: Duration) -> Duration {
+    FINISH_BY.get().map_or(limit, |end| {
+        limit.min(end.saturating_duration_since(Instant::now()))
+    })
+}
+
 pub fn run(command: &mut Command, limit: Duration) -> Result<Finished> {
+    let limit = left(limit);
     let program = command.get_program().to_string_lossy().into_owned();
     if let Some(path) = SEARCH_PATH.get() {
         command.env("PATH", path);
