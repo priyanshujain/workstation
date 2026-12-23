@@ -6,6 +6,7 @@ pub mod paths;
 pub mod pinentry;
 pub mod privilege;
 pub mod testing;
+pub mod versions;
 
 pub use command::{CommandOutput, CommandRunner, SystemCommandRunner};
 pub use error::{Error, Result};
