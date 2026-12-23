@@ -1,6 +1,7 @@
+use std::fs::File;
 use std::path::Path;
 use std::process::Command;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use apps::brew;
@@ -12,6 +13,8 @@ use updates::Package;
 use super::super::deadline;
 
 const LIMIT: Duration = Duration::from_secs(300);
+const LOCK_LIMIT: Duration = Duration::from_secs(60);
+const OFFICIAL_TAPS: [&str; 2] = ["homebrew/core", "homebrew/cask"];
 const BREW_ACTION: &str = "Run brew update, then brew upgrade";
 const APP_ACTION: &str = "Check for updates in the app";
 
@@ -29,6 +32,7 @@ struct Formula {
     revision: u32,
     installed: Vec<Keg>,
     outdated: bool,
+    tap: Option<String>,
     #[serde(default)]
     pinned: bool,
 }
@@ -49,6 +53,7 @@ struct Cask {
     version: String,
     installed: Option<String>,
     auto_updates: Option<bool>,
+    tap: Option<String>,
 }
 
 pub fn check() -> Result<(Vec<Package>, Vec<String>)> {
@@ -57,13 +62,15 @@ pub fn check() -> Result<(Vec<Package>, Vec<String>)> {
         return Ok(Default::default());
     }
     let installed = with_current_metadata()?;
-    let mut packages: Vec<Package> = installed
-        .formulae
-        .into_iter()
-        .filter(|formula| formula.outdated && !formula.pinned)
-        .map(outdated_formula)
-        .collect();
+    let mut packages = Vec::new();
     let mut skipped = Vec::new();
+    for formula in installed.formulae.into_iter().filter(|f| !f.pinned) {
+        if formula.outdated {
+            packages.push(outdated_formula(formula));
+        } else {
+            skipped.extend(unrefreshed(&formula.name, formula.tap.as_deref()));
+        }
+    }
     let known = apps::cask::installed(&prefix);
     let bundles = bundle::installed();
     for cask in installed.casks {
@@ -73,11 +80,18 @@ pub fn check() -> Result<(Vec<Package>, Vec<String>)> {
             .and_then(|known| known.main_app(&bundles))
             .map(|app| app.path.as_path());
         match compare(&cask, app) {
-            Ok(outdated) => packages.extend(outdated),
+            Ok(Some(outdated)) => packages.push(outdated),
+            Ok(None) => skipped.extend(unrefreshed(&cask.token, cask.tap.as_deref())),
             Err(error) => skipped.push(format!("{}: {error:#}", cask.token)),
         }
     }
     Ok((packages, skipped))
+}
+
+fn unrefreshed(name: &str, tap: Option<&str>) -> Option<String> {
+    let tap = tap.unwrap_or("an unknown tap");
+    (!OFFICIAL_TAPS.contains(&tap))
+        .then(|| format!("{name}: it comes from {tap}, which only brew update refreshes"))
 }
 
 fn outdated_formula(formula: Formula) -> Package {
@@ -137,13 +151,24 @@ fn compare(cask: &Cask, app: Option<&Path>) -> Result<Option<Package>> {
     }))
 }
 
+fn wait_for(lock: &File) -> Result<()> {
+    let give_up = Instant::now() + deadline::left(LOCK_LIMIT);
+    while lock.try_lock().is_err() {
+        if Instant::now() > give_up {
+            bail!("another Homebrew check is still running");
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    Ok(())
+}
+
 fn with_current_metadata() -> Result<Installed> {
     let folder = dirs::cache_dir()
         .context("no cache directory")?
         .join("workstation");
     std::fs::create_dir_all(&folder)?;
-    let lock = std::fs::File::create(folder.join("homebrew.lock"))?;
-    lock.lock()?;
+    let lock = File::create(folder.join("homebrew.lock"))?;
+    wait_for(&lock)?;
     let cache = folder.join("homebrew");
     if cache.exists() {
         std::fs::remove_dir_all(&cache)?;
@@ -182,6 +207,7 @@ mod tests {
             version: "2.0".into(),
             installed: Some(installed.into()),
             auto_updates,
+            tap: None,
         };
         assert!(compare(&cask("1.0", Some(true)), None).is_err());
         assert!(compare(&cask("2.0", Some(true)), None).unwrap().is_none());
