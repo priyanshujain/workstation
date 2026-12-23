@@ -15,9 +15,9 @@ export const nowSeconds = () => Math.floor(Date.now() / 1000)
 
 export function ago(seconds) {
   const elapsed = nowSeconds() - seconds
-  if (elapsed < 45) return 'just now'
+  if (elapsed < 60) return 'just now'
   const [, unit] = STEPS.find(([limit]) => elapsed < limit)
-  return relative.format(-Math.round(elapsed / SIZES[unit]), unit)
+  return relative.format(-Math.floor(elapsed / SIZES[unit]), unit)
 }
 
 export const when = (seconds) => moment.format(new Date(seconds * 1000))
