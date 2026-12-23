@@ -42,6 +42,7 @@ pub fn read(disk: &DiskUsage, now: u64, full_disk_access: Option<bool>) -> Vec<I
     items.extend(pending_updates::items(UpdatesReport::load(), now));
     items.extend(of_disk(disk));
     items.extend(of_permissions(full_disk_access));
+    items.extend(resources::problem(now).map(of_collection_problem));
     items.extend(resources::idle_users().into_iter().map(of_idle_user));
     items.sort_by_key(|item| item.rank);
     items
@@ -143,6 +144,19 @@ fn of_disk(disk: &DiskUsage) -> Vec<Item> {
         });
     }
     items
+}
+
+fn of_collection_problem(problem: String) -> Item {
+    Item {
+        urgent: false,
+        title: "Resource use is not recorded".into(),
+        detail: problem,
+        action: "See the Resources page".into(),
+        page: "resources".into(),
+        kind: "failed",
+        url: None,
+        rank: 5,
+    }
 }
 
 fn of_idle_user(user: IdleUser) -> Item {

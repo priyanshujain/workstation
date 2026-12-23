@@ -9,6 +9,7 @@ const MACHINE: &str = if cfg!(target_os = "macos") {
     "machine"
 };
 const WASTE_PERIOD: Period = Period::Day;
+const FAILURE_PRESENT_FOR: i64 = 900;
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -56,6 +57,19 @@ pub fn start_recording(name: &str) -> Result<()> {
 
 pub fn stop_recording() -> Result<String> {
     recordings().stop(now())
+}
+
+pub fn problem(now: u64) -> Option<String> {
+    let history = History::system();
+    let present = |at: i64| (now as i64) - at < FAILURE_PRESENT_FOR;
+    history
+        .failure()
+        .filter(|failure| present(failure.at))
+        .map(|failure| failure.message)
+        .or_else(|| {
+            let error = history.hours(now as i64 - WASTE_PERIOD.seconds(), now as i64);
+            error.err().map(|error| format!("{error:#}"))
+        })
 }
 
 pub fn idle_users() -> Vec<IdleUser> {
