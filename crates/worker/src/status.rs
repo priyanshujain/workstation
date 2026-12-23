@@ -170,6 +170,7 @@ mod tests {
             program: Some("sleep".into()),
             ..Status::default()
         };
+        std::thread::sleep(BETWEEN_EXIT_AND_SAVE);
         assert_eq!(phase(&status), Phase::Running { since: 1 });
         child.kill().unwrap();
         std::thread::sleep(Duration::from_millis(200));
