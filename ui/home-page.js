@@ -1,7 +1,7 @@
 import { badge, card, heading, icon, make, pill } from './elements.js'
 import { devices, hostOf } from './host.js'
 import { systemName } from './system-page.js'
-import { ago } from './time-text.js'
+import { ago, nowSeconds } from './time-text.js'
 
 const THIS_MAC = ''
 
@@ -17,6 +17,8 @@ const KIND_LOOKS = {
   update: ['updates', 'blue'],
   waste: ['resources', 'indigo'],
 }
+
+const JOB_PROBLEMS = ['failed', 'permission', 'late']
 
 const attentionFailed = (problem) => [{ urgent: true, title: 'Home is unavailable', detail: String(problem), action: '', page: 'home', kind: 'failed' }]
 
@@ -63,7 +65,7 @@ export function homePage({ go }) {
   }
 
   function machine(device) {
-    const { info, disk, jobs = [] } = answers.get(device.id) ?? {}
+    const { info, disk, jobs = [], items: found = [] } = answers.get(device.id) ?? {}
     const [mood, words] = state(device)
     const node = make('button', 'card machine')
     node.type = 'button'
@@ -86,10 +88,11 @@ export function homePage({ go }) {
       node.append(bar, make('small', null, `${free.text} free of ${total.text}`))
     }
     if (jobs.length) {
-      const failed = jobs.filter((job) => job.phase === 'failed').length
-      node.append(make('small', failed ? 'warning' : null, failed ? `${failed} of ${jobs.length} jobs failed` : `All ${jobs.length} jobs healthy`))
+      const troubled = jobs.filter(({ name }) => found.some((entry) => entry.page === `job-${name}` && JOB_PROBLEMS.includes(entry.kind))).length
+      node.append(make('small', troubled ? 'warning' : null, troubled ? `${troubled} of ${jobs.length} jobs need attention` : `All ${jobs.length} jobs healthy`))
     }
     if (info?.configuration.applied) node.append(make('small', null, `Last apply ${ago(info.configuration.applied)}`))
+    if (info?.updatesChecked) node.append(make('small', null, `Updates checked ${ago(info.updatesChecked)}`))
     node.addEventListener('click', () => go('system', device.id))
     return node
   }
@@ -107,7 +110,7 @@ export function homePage({ go }) {
   }
 
   function draw() {
-    const view = JSON.stringify([known.map((device) => device.id), [...answers]])
+    const view = JSON.stringify([known.map((device) => device.id), [...answers], Math.floor(nowSeconds() / 60)])
     if (view === shown) return
     shown = view
     const all = items()
@@ -128,7 +131,7 @@ export function homePage({ go }) {
     try {
       const found = await host.actionItems()
       const [info, disk, jobs] = await Promise.all([host.systemInfo().catch(() => null), host.diskUsage().catch(() => null), host.taskRows().catch(() => [])])
-      answers.set(id, { items: found, info, disk, jobs: jobs.map(({ phase }) => ({ phase })) })
+      answers.set(id, { items: found, info, disk, jobs: jobs.map(({ name }) => ({ name })) })
     } catch (problem) {
       answers.set(id, id === THIS_MAC ? { items: attentionFailed(problem), jobs: [] } : { problem: String(problem) })
     } finally {
