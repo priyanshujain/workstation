@@ -1,6 +1,20 @@
 //! Recognise an app that Homebrew installed, so removal goes through
 //! `brew uninstall --cask --zap` and does not strand brew's own metadata.
 
+use std::path::PathBuf;
+
+pub fn prefix() -> PathBuf {
+    std::env::var_os("HOMEBREW_PREFIX")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            PathBuf::from(if cfg!(target_arch = "aarch64") {
+                "/opt/homebrew"
+            } else {
+                "/usr/local"
+            })
+        })
+}
+
 /// `Cloudflare WARP` becomes `cloudflare-warp`, the shape of a cask token.
 pub fn slug(app_name: &str) -> String {
     let mut out = String::with_capacity(app_name.len());

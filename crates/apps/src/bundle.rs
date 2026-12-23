@@ -75,6 +75,22 @@ pub fn search_dirs() -> Vec<PathBuf> {
         .collect()
 }
 
+pub fn installed() -> Vec<AppBundle> {
+    let mut found: Vec<AppBundle> = search_dirs()
+        .iter()
+        .flat_map(|folder| std::fs::read_dir(folder).into_iter().flatten().flatten())
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|extension| extension == "app"))
+        .filter(|path| {
+            path.file_name()
+                .is_some_and(|name| !name.to_string_lossy().starts_with('.'))
+        })
+        .map(|path| AppBundle::read(&path))
+        .collect();
+    found.sort_by_key(|app| app.name.to_lowercase());
+    found
+}
+
 fn app_folders(root: &Path) -> Vec<PathBuf> {
     std::fs::read_dir(root)
         .into_iter()
