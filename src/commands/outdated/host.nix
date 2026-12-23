@@ -10,26 +10,28 @@ let
     lastModifiedDate = null;
   };
 
-  reevaluated = flake:
+  markRevision = sourceInfo:
+    sourceInfo // builtins.mapAttrs (_: builtins.trace "wsctl-revision")
+      (builtins.intersectAttrs revisionNames sourceInfo);
+
+  reevaluated = sourceInfo: flake:
     if (flake._type or null) != "flake" || flake.inputs == { } then flake
     else
       let
-        source = flake.sourceInfo // builtins.mapAttrs (_: builtins.trace "wsctl-revision")
-          (builtins.intersectAttrs revisionNames flake.sourceInfo);
         inputs = builtins.mapAttrs
-          (_: input: builtins.trace "wsctl-input ${input.narHash or ""}" (reevaluated input))
+          (_: input: builtins.trace "wsctl-input ${input.narHash or ""}" (reevaluated (input.sourceInfo or { }) input))
           flake.inputs;
         outputs = (import "${flake}/flake.nix").outputs (inputs // { self = result; });
-        result = outputs // source // {
-          inherit inputs outputs;
+        result = outputs // sourceInfo // {
+          inherit inputs outputs sourceInfo;
           inherit (flake) outPath;
-          sourceInfo = source;
           _type = "flake";
         };
       in
       result;
 
-  configurations = reevaluated (builtins.getFlake flake);
+  root = builtins.getFlake flake;
+  configurations = reevaluated (markRevision root.sourceInfo) root;
   darwin = configurations.darwinConfigurations.${host};
   linux = configurations.systemConfigs.${host};
   home = configurations.homeConfigurations."${user}@${host}" or configurations.homeConfigurations.${user} or null;
