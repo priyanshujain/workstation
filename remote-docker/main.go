@@ -226,8 +226,18 @@ func controlTunnel(action string, port int) error {
 	return nil
 }
 
+type statusError int
+
+func (status statusError) Error() string {
+	return "docker answered " + http.StatusText(int(status))
+}
+
 func getJSON(path string, value any) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	return getJSONFor(context.Background(), path, value)
+}
+
+func getJSONFor(ctx context.Context, path string, value any) error {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	request, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://docker"+path, nil)
 	response, err := upstream.Do(request)
@@ -236,7 +246,7 @@ func getJSON(path string, value any) error {
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return errors.New(response.Status)
+		return statusError(response.StatusCode)
 	}
 	return json.NewDecoder(response.Body).Decode(value)
 }
@@ -272,15 +282,12 @@ func serve(w http.ResponseWriter, r *http.Request) {
 			defer release()
 		} else if match := usePath.FindStringSubmatch(r.URL.Path); match != nil {
 			started = match[3] != "exec"
-			release, err := resumeMirrors(match[2])
-			if err == nil {
-				defer release()
-			} else if started {
+			release, err := resumeMirrors(r.Context(), match[2], started)
+			if err != nil {
 				fail(w, http.StatusInternalServerError, err)
 				return
-			} else {
-				log.Print(err)
 			}
+			defer release()
 		}
 	}
 	up, err := dialUpstream()
@@ -501,7 +508,7 @@ func rewriteCreate(r *http.Request) (func(), error) {
 		}
 		hostConfig["ExtraHosts"] = append(hosts, hostName+":"+address)
 	}
-	release, err := createMirrors(roots)
+	release, err := createMirrors(r.Context(), roots)
 	if err != nil {
 		return nil, err
 	}

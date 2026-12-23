@@ -1,13 +1,127 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
+	"time"
 )
+
+func fakeMutagen(t *testing.T, sessions string) func() []string {
+	folder := t.TempDir()
+	calls := filepath.Join(folder, "calls")
+	script := "#!/bin/sh\nif [ \"$2\" = list ]; then cat <<'END'\n" + sessions + "\nEND\nelse echo \"$2\" >> '" + calls + "'; fi\n"
+	if err := os.WriteFile(filepath.Join(folder, "mutagen"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", folder+":/usr/bin:/bin")
+	return func() []string {
+		done, _ := os.ReadFile(calls)
+		os.Remove(calls)
+		return strings.Fields(string(done))
+	}
+}
+
+func fakeEngine(t *testing.T, answer http.HandlerFunc) {
+	folder, err := os.MkdirTemp("/tmp", "engine")
+	if err != nil {
+		t.Fatal(err)
+	}
+	upstreamPath = filepath.Join(folder, "sock")
+	listener, err := net.Listen("unix", upstreamPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := &http.Server{Handler: answer}
+	go server.Serve(listener)
+	t.Cleanup(func() {
+		server.Close()
+		upstream.CloseIdleConnections()
+		os.RemoveAll(folder)
+	})
+}
+
+func TestASyncEndsOnlyLongAfterItsFolderLeftTheMac(t *testing.T) {
+	remoteHost, mirrorPrefix = "host", "/home/me/.docker-mirror"
+	holds = map[string]*hold{}
+	folder := filepath.Join(t.TempDir(), "project")
+	calls := fakeMutagen(t, `[{"name": "host-1", "alpha": {"path": "`+folder+`"}, "beta": {"path": "`+folder+`"}}]`)
+	var containers []container
+	fakeEngine(t, func(w http.ResponseWriter, _ *http.Request) { json.NewEncoder(w).Encode(containers) })
+	goneLongAgo := func() { holds["host-1"].missingSince = time.Now().Add(-2 * goneFor) }
+
+	if err := os.Mkdir(folder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	settleMirrors()
+	goneLongAgo()
+	settleMirrors()
+	if done := calls(); slices.Contains(done, "terminate") || !slices.Contains(done, "pause") {
+		t.Fatalf("a folder on the Mac without containers led to %v", done)
+	}
+
+	os.Remove(folder)
+	containers = []container{bind("running", folder)}
+	goneLongAgo()
+	settleMirrors()
+	if done := calls(); len(done) > 0 {
+		t.Fatalf("a missing folder that a container uses led to %v", done)
+	}
+
+	containers = nil
+	settleMirrors()
+	if done := calls(); len(done) > 0 {
+		t.Fatalf("a folder missing for a moment led to %v", done)
+	}
+	goneLongAgo()
+	settleMirrors()
+	if done := calls(); !slices.Equal(done, []string{"terminate"}) {
+		t.Fatalf("a folder that left the Mac led to %v", done)
+	}
+}
+
+func TestOnlyAnUnknownContainerNeedsNoSync(t *testing.T) {
+	status := http.StatusNotFound
+	fakeEngine(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) })
+	if _, err := boundFolders(context.Background(), "x"); err != nil {
+		t.Errorf("an unknown container failed: %v", err)
+	}
+	status = http.StatusInternalServerError
+	if _, err := boundFolders(context.Background(), "x"); err == nil {
+		t.Error("a failing engine was taken for a container without folders")
+	}
+	upstreamPath = filepath.Join(t.TempDir(), "none")
+	upstream.CloseIdleConnections()
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	if _, err := boundFolders(ctx, "x"); err == nil {
+		t.Error("a lost connection was taken for a container without folders")
+	}
+}
+
+func TestPrivateFilesAreFoundWithTheirPathOnTheHost(t *testing.T) {
+	local := t.TempDir()
+	os.WriteFile(filepath.Join(local, "secret"), nil, 0o600)
+	os.WriteFile(filepath.Join(local, "open"), nil, 0o644)
+	os.Symlink("secret", filepath.Join(local, "link"))
+	if found := privateFiles(local, "/copy"); !slices.Equal(found, []string{"/copy/secret"}) {
+		t.Errorf("found %v", found)
+	}
+	if found := privateFiles(filepath.Join(local, "secret"), "/copy/one"); !slices.Equal(found, []string{"/copy/one"}) {
+		t.Errorf("a single file gave %v", found)
+	}
+}
 
 func bind(state string, sources ...string) container {
 	made := container{State: state}
 	for _, source := range sources {
-		made.Mounts = append(made.Mounts, struct{ Type, Source string }{"bind", source})
+		made.Mounts = append(made.Mounts, mount{"bind", source})
 	}
 	return made
 }

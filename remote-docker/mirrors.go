@@ -8,9 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -19,10 +21,14 @@ import (
 
 const (
 	settleEvery     = 10 * time.Minute
-	keepUnusedFor   = 10 * time.Minute
+	goneFor         = 10 * time.Minute
+	tunnelWait      = 30 * time.Second
 	eventsGather    = 500 * time.Millisecond
 	retryAfter      = 2 * time.Minute
 	longestFlush    = 10 * time.Minute
+	longestCreate   = time.Hour
+	longestCommand  = time.Minute
+	namedFiles      = 5
 	sessionLabel    = "docker-project=true"
 	sessionTemplate = `{{json .}}`
 )
@@ -31,11 +37,14 @@ type session struct {
 	name, local, remote string
 	paused              bool
 	problem             string
+	unread              string
 }
+
+type mount struct{ Type, Source string }
 
 type container struct {
 	State  string
-	Mounts []struct{ Type, Source string }
+	Mounts []mount
 }
 
 type need int
@@ -53,7 +62,9 @@ func sessionName(local string) string {
 }
 
 func listSessions() ([]session, error) {
-	output, err := exec.Command("mutagen", "sync", "list", "--label-selector", sessionLabel,
+	ctx, cancel := context.WithTimeout(context.Background(), longestCommand)
+	defer cancel()
+	output, err := exec.CommandContext(ctx, "mutagen", "sync", "list", "--label-selector", sessionLabel,
 		"--template", sessionTemplate).Output()
 	if err != nil {
 		var failed *exec.ExitError
@@ -69,6 +80,7 @@ func parseSessions(output []byte) ([]session, error) {
 	type endpoint struct {
 		Path               string
 		TransitionProblems []json.RawMessage
+		ScanProblems       []struct{ Path string }
 	}
 	var listed []struct {
 		Name, LastError string
@@ -91,9 +103,26 @@ func parseSessions(output []byte) ([]session, error) {
 		if len(entry.Conflicts) > 0 {
 			problem = fmt.Sprintf("%d conflicts", len(entry.Conflicts))
 		}
-		found = append(found, session{entry.Name, entry.Alpha.Path, entry.Beta.Path, entry.Paused, problem})
+		var unread []string
+		for _, file := range entry.Alpha.ScanProblems {
+			unread = append(unread, "Mac:"+file.Path)
+		}
+		for _, file := range entry.Beta.ScanProblems {
+			unread = append(unread, remoteHost+":"+file.Path)
+		}
+		found = append(found, session{
+			name: entry.Name, local: entry.Alpha.Path, remote: entry.Beta.Path,
+			paused: entry.Paused, problem: problem, unread: summary(unread),
+		})
 	}
 	return found, nil
+}
+
+func summary(files []string) string {
+	if len(files) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("%d files: %s", len(files), strings.Join(files[:min(len(files), namedFiles)], ", "))
 }
 
 func covering(source string, sessions []session) (session, bool) {
@@ -131,12 +160,13 @@ func needs(containers []container, sessions []session) map[string]need {
 }
 
 type hold struct {
-	work        sync.Mutex
-	claims      int
-	version     int
-	interrupt   context.CancelFunc
-	unusedSince time.Time
-	logged      string
+	work         chan struct{}
+	claims       int
+	version      int
+	interrupt    context.CancelFunc
+	missingSince time.Time
+	logged       string
+	loggedUnread string
 }
 
 var (
@@ -147,7 +177,7 @@ var (
 
 func holdOf(name string) *hold {
 	if holds[name] == nil {
-		holds[name] = &hold{}
+		holds[name] = &hold{work: make(chan struct{}, 1)}
 	}
 	return holds[name]
 }
@@ -189,13 +219,15 @@ func settling(name string, version int) (context.Context, func(), bool) {
 	holdLock.Lock()
 	held := holdOf(name)
 	holdLock.Unlock()
-	if !held.work.TryLock() {
+	select {
+	case held.work <- struct{}{}:
+	default:
 		return nil, nil, false
 	}
 	holdLock.Lock()
 	defer holdLock.Unlock()
 	if held.claims > 0 || held.version != version {
-		held.work.Unlock()
+		<-held.work
 		return nil, nil, false
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), longestFlush)
@@ -205,7 +237,7 @@ func settling(name string, version int) (context.Context, func(), bool) {
 		held.interrupt = nil
 		holdLock.Unlock()
 		cancel()
-		held.work.Unlock()
+		<-held.work
 	}, true
 }
 
@@ -229,43 +261,34 @@ func superviseMirrors() {
 }
 
 func settleMirrors() time.Duration {
-	next := settleEvery
 	seen := versions()
 	sessions, err := listSessions()
 	if err != nil {
 		log.Print(err)
-		return next
+		return settleEvery
 	}
-	var kept []session
-	for _, mirror := range sessions {
-		if exists(mirror.local) && !isSocket(mirror.local) {
-			kept = append(kept, mirror)
-			continue
-		}
-		if _, done, ok := settling(mirror.name, seen[mirror.name]); ok {
-			dropMirror(mirror)
-			done()
-		}
-	}
+	logUnread(sessions)
 	var containers []container
 	if err := getJSON("/containers/json?all=1", &containers); err != nil {
-		return next
+		return settleEvery
 	}
-	needed := needs(containers, kept)
+	needed := needs(containers, sessions)
 	var group sync.WaitGroup
 	var failed atomic.Bool
-	for _, mirror := range kept {
+	for _, mirror := range sessions {
 		ctx, done, ok := settling(mirror.name, seen[mirror.name])
 		if !ok {
 			continue
 		}
-		left := graceLeft(mirror, needed[mirror.name])
-		if left > 0 {
-			next = min(next, left)
-		}
 		group.Go(func() {
 			defer done()
-			err := settle(ctx, mirror, needed[mirror.name], left <= 0)
+			if missing(mirror, needed[mirror.name]) {
+				if goneLongEnough(mirror.name) {
+					dropMirror(ctx, mirror)
+				}
+				return
+			}
+			err := settle(ctx, mirror, needed[mirror.name])
 			report(ctx, mirror, err)
 			if err != nil {
 				failed.Store(true)
@@ -274,26 +297,32 @@ func settleMirrors() time.Duration {
 	}
 	group.Wait()
 	if failed.Load() {
-		next = min(next, retryAfter)
+		return retryAfter
 	}
-	return next
+	return settleEvery
 }
 
-func graceLeft(mirror session, wanted need) time.Duration {
+func missing(mirror session, wanted need) bool {
+	gone := !exists(mirror.local) || isSocket(mirror.local)
+	if !gone || wanted == running || wanted == created {
+		holdLock.Lock()
+		holdOf(mirror.name).missingSince = time.Time{}
+		holdLock.Unlock()
+	}
+	return gone
+}
+
+func goneLongEnough(name string) bool {
 	holdLock.Lock()
 	defer holdLock.Unlock()
-	held := holdOf(mirror.name)
-	if wanted != unused {
-		held.unusedSince = time.Time{}
-		return 0
+	held := holdOf(name)
+	if held.missingSince.IsZero() {
+		held.missingSince = time.Now()
 	}
-	if held.unusedSince.IsZero() {
-		held.unusedSince = time.Now()
-	}
-	return keepUnusedFor - time.Since(held.unusedSince)
+	return time.Since(held.missingSince) >= goneFor
 }
 
-func settle(ctx context.Context, mirror session, wanted need, graceOver bool) error {
+func settle(ctx context.Context, mirror session, wanted need) error {
 	switch wanted {
 	case created:
 		return nil
@@ -303,22 +332,35 @@ func settle(ctx context.Context, mirror session, wanted need, graceOver bool) er
 		}
 		return nil
 	}
-	if !mirror.paused {
-		if err := flushAll(ctx, mirror.name); err != nil {
-			return err
-		}
-		if err := runFor(ctx, "mutagen", "sync", "pause", mirror.name); err != nil {
-			return err
-		}
-		log.Printf("paused %s, no running container uses it", mirror.local)
+	if mirror.paused {
+		return nil
 	}
-	if wanted == unused && graceOver && !isCopy(mirror.remote) {
-		if err := runFor(ctx, "mutagen", "sync", "terminate", mirror.name); err != nil {
-			return err
-		}
-		log.Printf("ended %s, no container refers to it", mirror.local)
+	if err := flushAll(ctx, mirror.name); err != nil {
+		return err
 	}
+	if err := protectPrivate(ctx, mirror.local, mirror.remote); err != nil {
+		return err
+	}
+	if err := runFor(ctx, "mutagen", "sync", "pause", mirror.name); err != nil {
+		return err
+	}
+	log.Printf("paused %s, no running container uses it", mirror.local)
 	return nil
+}
+
+func logUnread(sessions []session) {
+	holdLock.Lock()
+	defer holdLock.Unlock()
+	for _, mirror := range sessions {
+		held := holdOf(mirror.name)
+		if mirror.paused || mirror.unread == held.loggedUnread {
+			continue
+		}
+		if mirror.unread != "" {
+			log.Printf("not synced in %s, cannot be read: %s", mirror.local, mirror.unread)
+		}
+		held.loggedUnread = mirror.unread
+	}
 }
 
 func report(ctx context.Context, mirror session, err error) {
@@ -354,13 +396,14 @@ func flushAll(ctx context.Context, name string) error {
 	return nil
 }
 
-func dropMirror(mirror session) {
-	if err := run("mutagen", "sync", "terminate", mirror.name); err != nil {
+func dropMirror(ctx context.Context, mirror session) {
+	if err := runFor(ctx, "mutagen", "sync", "terminate", mirror.name); err != nil {
 		log.Print(err)
 		return
 	}
+	log.Printf("ended %s, it is gone from the Mac", mirror.local)
 	if isCopy(mirror.remote) && filepath.Clean(mirror.remote) == mirror.remote {
-		if err := run("ssh", remoteHost, "rm -rf "+quoted(mirror.remote)); err != nil {
+		if err := runFor(ctx, "ssh", remoteHost, "rm -rf "+quoted(mirror.remote)); err != nil {
 			log.Print(err)
 		}
 	}
@@ -372,29 +415,32 @@ func isCopy(remote string) bool {
 
 func waitForFileSync() {
 	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(200 * time.Millisecond) {
-		if exec.Command("mutagen", "sync", "list").Run() == nil {
+		ctx, cancel := context.WithDeadline(context.Background(), deadline)
+		err := exec.CommandContext(ctx, "mutagen", "sync", "list").Run()
+		cancel()
+		if err == nil {
 			return
 		}
 	}
 }
 
-func createMirrors(roots map[string]string) (func(), error) {
+func createMirrors(ctx context.Context, roots map[string]string) (func(), error) {
 	if len(roots) == 0 {
 		return func() {}, nil
 	}
 	waitForFileSync()
+	locals := map[string]string{}
 	var names []string
 	for local := range roots {
-		names = append(names, sessionName(local))
+		name := sessionName(local)
+		locals[name] = local
+		names = append(names, name)
 	}
 	release := claim(names)
+	ctx, cancel := context.WithTimeout(ctx, longestCreate)
+	defer cancel()
 	err := inParallel(names, func(name string) error {
-		for local, remote := range roots {
-			if sessionName(local) == name {
-				return createMirror(name, local, remote)
-			}
-		}
-		return nil
+		return createMirror(ctx, name, locals[name], roots[locals[name]])
 	})
 	if err != nil {
 		release()
@@ -403,11 +449,12 @@ func createMirrors(roots map[string]string) (func(), error) {
 	return release, nil
 }
 
-func resumeMirrors(id string) (func(), error) {
-	var used struct {
-		Mounts []struct{ Type, Source string }
+func resumeMirrors(ctx context.Context, id string, starts bool) (func(), error) {
+	mounted, err := boundFolders(ctx, id)
+	if err != nil {
+		return nil, err
 	}
-	if getJSON("/containers/"+id+"/json", &used) != nil {
+	if len(mounted.Mounts) == 0 {
 		return func() {}, nil
 	}
 	waitForFileSync()
@@ -415,17 +462,49 @@ func resumeMirrors(id string) (func(), error) {
 	if err != nil {
 		return nil, err
 	}
-	needed := needs([]container{{State: "running", Mounts: used.Mounts}}, sessions)
+	needed := needs([]container{mounted}, sessions)
 	var names []string
-	for name := range needed {
-		names = append(names, name)
+	used := map[string]session{}
+	for _, mirror := range sessions {
+		if _, ok := needed[mirror.name]; ok {
+			names = append(names, mirror.name)
+			used[mirror.name] = mirror
+		}
 	}
 	release := claim(names)
-	if err := inParallel(names, useMirror); err != nil {
+	ctx, cancel := context.WithTimeout(ctx, longestFlush)
+	defer cancel()
+	err = inParallel(names, func(name string) error { return useMirror(ctx, used[name], starts) })
+	if err != nil {
 		release()
 		return nil, err
 	}
 	return release, nil
+}
+
+func boundFolders(ctx context.Context, id string) (container, error) {
+	found := container{State: "running"}
+	deadline := time.Now().Add(tunnelWait)
+	for {
+		err := getJSONFor(ctx, "/containers/"+id+"/json", &struct {
+			Mounts *[]mount
+		}{&found.Mounts})
+		var status statusError
+		if err == nil {
+			found.Mounts = slices.DeleteFunc(found.Mounts, func(each mount) bool { return each.Type != "bind" })
+			return found, nil
+		}
+		if errors.As(err, &status) {
+			if status == http.StatusNotFound {
+				return container{}, nil
+			}
+			return container{}, err
+		}
+		if ctx.Err() != nil || time.Now().After(deadline) {
+			return container{}, fmt.Errorf("cannot ask docker on %s which folders the container uses: %w", remoteHost, err)
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
 }
 
 func inParallel(names []string, work func(string) error) error {
@@ -438,66 +517,112 @@ func inParallel(names []string, work func(string) error) error {
 	return errors.Join(failures...)
 }
 
-func working(name string) func() {
+func working(ctx context.Context, name string) (func(), error) {
 	holdLock.Lock()
 	held := holdOf(name)
 	holdLock.Unlock()
-	held.work.Lock()
-	return held.work.Unlock
+	select {
+	case held.work <- struct{}{}:
+		return func() { <-held.work }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
-func createMirror(name, local, remote string) error {
-	defer working(name)()
-	if exec.Command("mutagen", "sync", "list", name).Run() != nil {
+func createMirror(ctx context.Context, name, local, remote string) error {
+	done, err := working(ctx, name)
+	if err != nil {
+		return err
+	}
+	defer done()
+	sessions, err := listSessions()
+	if err != nil {
+		return err
+	}
+	if !slices.ContainsFunc(sessions, func(mirror session) bool { return mirror.name == name }) {
 		parent := remote
+		fileMode := "0644"
 		if info, err := os.Stat(local); err != nil || !info.IsDir() {
 			parent = filepath.Dir(remote)
+			if err == nil && isPrivate(info) {
+				fileMode = "0600"
+			}
 		}
-		if err := run("ssh", remoteHost, "mkdir -p "+quoted(parent)); err != nil {
+		if err := runFor(ctx, "ssh", remoteHost, "mkdir -p "+quoted(parent)); err != nil {
 			return err
 		}
-		if err := run("mutagen", "sync", "create", "--name", name, "--label", sessionLabel,
-			"--sync-mode", "two-way-resolved", "--default-file-mode", "0644", "--default-directory-mode", "0755",
-			local, remoteHost+":"+remote); err != nil {
+		if err := runFor(ctx, "mutagen", "sync", "create", "--name", name, "--label", sessionLabel,
+			"--sync-mode", "two-way-resolved", "--default-file-mode", "0644", "--default-file-mode-beta", fileMode,
+			"--default-directory-mode", "0755", local, remoteHost+":"+remote); err != nil {
 			return err
 		}
 	}
-	if err := resumeIfPaused(name); err != nil {
-		return err
-	}
-	return run("mutagen", "sync", "flush", name)
+	return refresh(ctx, name, local, remote, true)
 }
 
-func useMirror(name string) error {
-	defer working(name)()
-	if err := resumeIfPaused(name); err != nil {
+func useMirror(ctx context.Context, mirror session, starts bool) error {
+	done, err := working(ctx, mirror.name)
+	if err != nil {
 		return err
 	}
-	if err := run("mutagen", "sync", "flush", name); err != nil {
-		log.Print(err)
-	}
-	return nil
+	defer done()
+	return refresh(ctx, mirror.name, mirror.local, mirror.remote, starts)
 }
 
-func resumeIfPaused(name string) error {
+func refresh(ctx context.Context, name, local, remote string, starts bool) error {
 	sessions, err := listSessions()
 	if err != nil {
 		return err
 	}
 	for _, mirror := range sessions {
 		if mirror.name == name && mirror.paused {
-			return run("mutagen", "sync", "resume", name)
+			if err := runFor(ctx, "mutagen", "sync", "resume", name); err != nil {
+				return err
+			}
 		}
+	}
+	if err := runFor(ctx, "mutagen", "sync", "flush", name); err != nil {
+		return err
+	}
+	if starts {
+		return protectPrivate(ctx, local, remote)
+	}
+	return nil
+}
+
+func isPrivate(info os.FileInfo) bool {
+	return info.Mode().IsRegular() && info.Mode().Perm()&0o077 == 0
+}
+
+func privateFiles(local, remote string) []string {
+	var found []string
+	filepath.WalkDir(local, func(path string, entry os.DirEntry, err error) error {
+		if err != nil || !entry.Type().IsRegular() {
+			return nil
+		}
+		if info, err := entry.Info(); err == nil && isPrivate(info) {
+			found = append(found, remote+strings.TrimPrefix(path, local))
+		}
+		return nil
+	})
+	return found
+}
+
+func protectPrivate(ctx context.Context, local, remote string) error {
+	files := privateFiles(local, remote)
+	if len(files) == 0 {
+		return nil
+	}
+	protect := exec.CommandContext(ctx, "ssh", remoteHost, `xargs -0 sh -c 'for f; do [ ! -f "$f" ] || [ -L "$f" ] || chmod go-rwx "$f"; done' sh`)
+	protect.Stdin = strings.NewReader(strings.Join(files, "\x00"))
+	if output, err := protect.CombinedOutput(); err != nil {
+		return fmt.Errorf("cannot make private files of %s private on %s: %v: %s", local, remoteHost, err, strings.TrimSpace(string(output)))
 	}
 	return nil
 }
 
 func quoted(path string) string {
 	return "'" + strings.ReplaceAll(path, "'", `'\''`) + "'"
-}
-
-func run(name string, args ...string) error {
-	return runFor(context.Background(), name, args...)
 }
 
 func runFor(ctx context.Context, name string, args ...string) error {
