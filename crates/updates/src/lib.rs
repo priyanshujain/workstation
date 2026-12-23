@@ -151,7 +151,12 @@ impl Pending {
         self.inputs.items().iter().filter(|input| !input.current)
     }
 
-    fn match_present(&mut self, checked_at: u64) {
+    fn match_present(&mut self, checked_at: u64, applied: Option<u64>) {
+        if let Some(Part::Checked { items, .. }) = &mut self.configuration
+            && applied > Some(checked_at)
+        {
+            items.clear();
+        }
         let lock = self.flake.as_deref().map(Lock::read);
         if let (Some(Ok(lock)), Part::Checked { items, skipped }) = (lock, &mut self.inputs) {
             match_lock(items, skipped, &lock);
@@ -214,7 +219,9 @@ impl UpdatesReport {
         let mut report: Self = serde_json::from_slice(&raw)
             .with_context(|| format!("could not parse {}", path.display()))?;
         let checked_at = report.pending_checked_at();
-        report.pending.match_present(checked_at);
+        report
+            .pending
+            .match_present(checked_at, wsctl_core::applied::last());
         Ok(Some(report))
     }
 
