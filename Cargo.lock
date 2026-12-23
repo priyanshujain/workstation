@@ -5090,8 +5090,10 @@ name = "updates"
 version = "0.1.6"
 dependencies = [
  "anyhow",
+ "apps",
  "serde",
  "serde_json",
+ "tempfile",
  "wsctl-core",
 ]
 
