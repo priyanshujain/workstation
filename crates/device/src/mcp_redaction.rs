@@ -5,54 +5,98 @@ const HIDDEN: &str = "[hidden]";
 const SEPARATORS: &str = ":/\\@?&=#\"'`{}[](),;<>|";
 
 pub fn shown(line: &str, server: &Server, substituted: &[String]) -> Option<String> {
-    let arguments = server.args.iter().filter_map(|arg| argument_value(arg));
-    let environment: Vec<&str> = server.env.values().map(String::as_str).collect();
-    let values = environment
-        .iter()
-        .copied()
-        .chain(arguments)
+    let environment = || server.env.values().map(String::as_str);
+    let values = environment()
+        .chain(server.args.iter().flat_map(|arg| argument_values(arg)))
         .chain(substituted.iter().map(String::as_str));
 
     let mut hidden = vec![false; line.len()];
     for secret in values.flat_map(with_pieces) {
-        for (at, found) in line.match_indices(secret) {
+        for (at, found) in line.match_indices(&secret) {
             if found.len() >= ALWAYS_HIDDEN_LENGTH || stands_alone(line, at, found.len()) {
                 hidden[at..at + found.len()].fill(true);
             }
         }
     }
-    let shows_an_environment_value = environment
-        .iter()
-        .map(|value| value.trim())
-        .filter(|value| !value.is_empty())
-        .any(|value| {
-            line.match_indices(value)
-                .any(|(at, found)| hidden[at..at + found.len()].contains(&false))
-        });
+    for value in environment().flat_map(|value| with_decoded(value.trim())) {
+        if value.is_empty() || value.len() >= ALWAYS_HIDDEN_LENGTH {
+            continue;
+        }
+        for (at, found) in line.match_indices(&value) {
+            hidden[words_around(line, at, found.len())].fill(true);
+        }
+    }
     let says_something = line
         .char_indices()
         .any(|(at, c)| !hidden[at] && c.is_alphanumeric());
-    (says_something && !shows_an_environment_value).then(|| covered(line, &hidden))
+    says_something.then(|| covered(line, &hidden))
 }
 
-fn argument_value(arg: &str) -> Option<&str> {
+fn argument_values(arg: &str) -> Vec<&str> {
     if arg.starts_with("--") {
-        arg.split_once(['=', ' ']).map(|(_, value)| value)
+        return arg
+            .split_once(['=', ' '])
+            .map(|(_, value)| value)
+            .into_iter()
+            .collect();
+    }
+    let attached = arg
+        .strip_prefix('-')
+        .and_then(|flags| flags.char_indices().nth(1).map(|(at, _)| &flags[at..]));
+    std::iter::once(arg).chain(attached).collect()
+}
+
+fn with_pieces(value: &str) -> Vec<String> {
+    let value = value.trim();
+    let pieces = value
+        .split(|c: char| c.is_whitespace() || SEPARATORS.contains(c))
+        .filter(|piece| !is_plain_path(value) && !piece.starts_with("--"));
+    std::iter::once(value)
+        .chain(pieces)
+        .flat_map(with_decoded)
+        .filter(|secret| !secret.is_empty())
+        .collect()
+}
+
+fn is_plain_path(value: &str) -> bool {
+    (value.starts_with('/') || value.starts_with("~/"))
+        && !value.contains(['=', '?', '&', '@'])
+        && !value.split_whitespace().any(|word| word.starts_with('-'))
+}
+
+fn with_decoded(text: &str) -> Vec<String> {
+    let decoded = percent_decoded(text);
+    if decoded == text {
+        vec![decoded]
     } else {
-        Some(arg)
+        vec![text.to_string(), decoded]
     }
 }
 
-fn with_pieces(value: &str) -> Vec<&str> {
-    let value = value.trim();
-    let is_path = value.starts_with('/') || value.starts_with("~/");
-    let pieces = value
-        .split(|c: char| c.is_whitespace() || SEPARATORS.contains(c))
-        .filter(|piece| !is_path && !piece.starts_with("--"));
-    std::iter::once(value)
-        .chain(pieces)
-        .filter(|secret| !secret.is_empty())
-        .collect()
+fn percent_decoded(text: &str) -> String {
+    let mut decoded = Vec::with_capacity(text.len());
+    let mut rest = text.as_bytes();
+    while let Some((&byte, after)) = rest.split_first() {
+        let escaped = after
+            .get(..2)
+            .filter(|digits| byte == b'%' && digits.iter().all(u8::is_ascii_hexdigit))
+            .and_then(|digits| std::str::from_utf8(digits).ok())
+            .and_then(|digits| u8::from_str_radix(digits, 16).ok());
+        decoded.push(escaped.unwrap_or(byte));
+        rest = &after[if escaped.is_some() { 2 } else { 0 }..];
+    }
+    String::from_utf8_lossy(&decoded).into_owned()
+}
+
+fn words_around(line: &str, at: usize, length: usize) -> std::ops::Range<usize> {
+    let start = line[..at]
+        .char_indices()
+        .rfind(|(_, c)| c.is_whitespace())
+        .map_or(0, |(space, c)| space + c.len_utf8());
+    let end = line[at + length..]
+        .find(char::is_whitespace)
+        .map_or(line.len(), |space| at + length + space);
+    start..end
 }
 
 fn stands_alone(line: &str, at: usize, length: usize) -> bool {
@@ -98,10 +142,23 @@ mod tests {
             ("739", &[], "code739"),
             ("", &["postgres://bob:hunter2@db/x"], "hunter2"),
             ("", &["--header=Bearer s3cr"], "s3cr"),
+            (
+                "",
+                &["/usr/local/bin/server --api-key fakeKEY12345"],
+                "fakeKEY12345",
+            ),
+            ("/mcp?key=fakeKEY12345", &[], "fakeKEY12345"),
+            ("postgres://bob:hunter%402pass@db/x", &[], "hunter@2pass"),
+            ("", &["-phunter2pass"], "hunter2pass"),
         ] {
             let line = line_shown(env, args, &format!("Error: rejected {secret} today"));
             assert!(!line.contains(secret), "{line}");
         }
+
+        assert_eq!(
+            line_shown("1", &[], "listen EADDRINUSE 127.0.0.1:8081"),
+            "listen EADDRINUSE [hidden]"
+        );
 
         let error = "Error: Browser userDataDir is not supported in isolated mode.";
         let browser = [
