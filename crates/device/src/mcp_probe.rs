@@ -1,5 +1,4 @@
 use std::collections::BTreeMap;
-use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, Stdio};
@@ -10,7 +9,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::mcp_redaction;
+use crate::{mcp_expansion, mcp_redaction};
 
 const INITIALIZE: &str = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"workstation","version":"1"}}}"#;
 const POLL: Duration = Duration::from_millis(50);
@@ -66,16 +65,17 @@ pub fn interrupted() -> bool {
     INTERRUPTED.load(Ordering::Relaxed)
 }
 
-pub fn probe(server: &Server, search_path: &OsString, limit: Duration) -> Outcome {
-    let (mut child, _stdin, lines) = match start(server, search_path) {
+pub fn probe(declared: &Server, variables: &BTreeMap<String, String>, limit: Duration) -> Outcome {
+    let (server, substituted) = mcp_expansion::expanded(declared, variables);
+    let (mut child, _stdin, lines) = match start(&server, variables.get("PATH")) {
         Ok(started) => started,
         Err(error) => {
             return Outcome::Failed {
                 reason: match error.kind() {
                     std::io::ErrorKind::NotFound => {
-                        format!("command not found: {}", server.command)
+                        format!("command not found: {}", declared.command)
                     }
-                    _ => format!("could not start {}: {error}", server.command),
+                    _ => format!("could not start {}: {error}", declared.command),
                 },
             };
         }
@@ -89,7 +89,7 @@ pub fn probe(server: &Server, search_path: &OsString, limit: Duration) -> Outcom
         },
         Answer::Failed { line, how } => Outcome::Failed {
             reason: line
-                .and_then(|line| mcp_redaction::shown(&line, server, &[]))
+                .and_then(|line| mcp_redaction::shown(&line, &server, &substituted))
                 .map_or(how, |line| shortened(&line)),
         },
     }
@@ -97,14 +97,14 @@ pub fn probe(server: &Server, search_path: &OsString, limit: Duration) -> Outcom
 
 fn start(
     server: &Server,
-    search_path: &OsString,
+    search_path: Option<&String>,
 ) -> std::io::Result<(Child, std::io::PipeWriter, Receiver<Line>)> {
     let (stdin, mut request) = std::io::pipe()?;
     writeln!(request, "{INITIALIZE}")?;
     let mut command = Command::new(&server.command);
     command
         .args(&server.args)
-        .env("PATH", search_path)
+        .envs(search_path.map(|path| ("PATH", path)))
         .envs(&server.env)
         .stdin(stdin)
         .stdout(Stdio::piped())
@@ -293,8 +293,8 @@ mod tests {
     }
 
     fn run(server: &Server, seconds: u64) -> Outcome {
-        let path = std::env::var_os("PATH").unwrap_or_default();
-        probe(server, &path, Duration::from_secs(seconds))
+        let variables = std::env::vars().collect();
+        probe(server, &variables, Duration::from_secs(seconds))
     }
 
     #[test]

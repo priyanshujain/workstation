@@ -1,5 +1,4 @@
 use std::collections::BTreeMap;
-use std::ffi::OsString;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::PathBuf;
 use std::time::Duration;
@@ -27,18 +26,18 @@ pub struct Report {
     pub servers: Vec<Checked>,
 }
 
-pub fn check(search_path: OsString) -> Result<Report> {
+pub fn check(variables: BTreeMap<String, String>) -> Result<Report> {
     mcp_probe::stop_on_termination();
     let configured = configured()?;
     let servers = std::thread::scope(|scope| {
         let probes: Vec<_> = configured
             .iter()
             .map(|(name, server)| {
-                let search_path = &search_path;
+                let variables = &variables;
                 scope.spawn(move || Checked {
                     name: name.clone(),
                     definition: fingerprint(server),
-                    outcome: mcp_probe::probe(server, search_path, ANSWER_LIMIT),
+                    outcome: mcp_probe::probe(server, variables, ANSWER_LIMIT),
                 })
             })
             .collect();
