@@ -50,7 +50,8 @@ fn with_pieces(value: &str) -> Vec<String> {
     let value = value.trim();
     let pieces = value
         .split(|c: char| c.is_whitespace() || SEPARATORS.contains(c))
-        .filter(|piece| !is_plain_path(value) && !piece.starts_with("--"));
+        .filter(|piece| !piece.starts_with("--"))
+        .filter(|piece| !is_plain_path(value) || piece.contains(|c: char| c.is_ascii_digit()));
     std::iter::once(value)
         .chain(pieces)
         .flat_map(with_decoded)
@@ -148,6 +149,9 @@ mod tests {
                 "fakeKEY12345",
             ),
             ("/mcp?key=fakeKEY12345", &[], "fakeKEY12345"),
+            ("", &["/usr/local/bin/server fakeKEY12345"], "fakeKEY12345"),
+            ("/run/x.sock:fakeKEY12345", &[], "fakeKEY12345"),
+            ("/bot/fakeKEY12345/hook", &[], "fakeKEY12345"),
             ("postgres://bob:hunter%402pass@db/x", &[], "hunter@2pass"),
             ("", &["-phunter2pass"], "hunter2pass"),
         ] {
