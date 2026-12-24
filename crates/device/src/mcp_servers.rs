@@ -12,7 +12,7 @@ use crate::attention::Item;
 pub use crate::mcp_probe::Outcome;
 use crate::mcp_probe::{self, Server};
 
-const ANSWER_LIMIT: Duration = Duration::from_secs(45);
+const ANSWER_LIMIT: Duration = Duration::from_secs(30);
 const PAGE: &str = "job-mcp";
 
 #[derive(Debug, Serialize, Deserialize)]
