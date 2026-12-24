@@ -355,6 +355,12 @@ in
         command = [ wsctl "disk" "refresh" ];
         interval = lib.mkDefault (6 * 60 * 60);
       };
+      services.workstation.tasks.mcp = {
+        title = "MCP servers";
+        description = "Starts each MCP server that Claude Code runs on this machine, asks it to initialize, and stops it again. It saves which ones did not answer.";
+        command = [ wsctl "mcp" "check" ];
+        interval = lib.mkDefault (60 * 60);
+      };
       services.workstation.tasks.updates = {
         title = "Updates";
         description = "Checks for newer flake inputs and packages, known vulnerabilities in the installed Nix generations, and security advisories. It saves the result for the Updates view.";
