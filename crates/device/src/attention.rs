@@ -3,6 +3,7 @@ use updates::UpdatesReport;
 use worker::Places;
 
 use crate::disk_usage::DiskUsage;
+use crate::mcp_servers;
 use crate::pending_updates;
 use crate::resources::{self, IdleUser};
 use crate::task_rows::{self, TaskRow};
@@ -40,6 +41,7 @@ pub fn read(disk: &DiskUsage, now: u64, full_disk_access: Option<bool>) -> Vec<I
         }],
     };
     items.extend(pending_updates::items(UpdatesReport::load(), now));
+    items.extend(mcp_servers::items());
     items.extend(of_disk(disk));
     items.extend(of_permissions(full_disk_access));
     items.extend(resources::problem(now).map(of_collection_problem));
