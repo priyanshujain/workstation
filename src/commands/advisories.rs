@@ -18,8 +18,8 @@ pub use wsctl_core::versions::compare_versions;
 
 use super::apply::Target;
 use super::deadline;
-pub use inventory::login_path;
 use inventory::{Installed, Product};
+pub use inventory::{login_path, login_variables};
 
 const CURL_LIMIT: Duration = Duration::from_secs(90);
 

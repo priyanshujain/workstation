@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::ffi::{CStr, OsStr, OsString};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
@@ -57,8 +58,8 @@ fn product_name(product: &Product) -> &'static str {
 
 const SHELL_LIMIT: Duration = Duration::from_secs(10);
 const PROBE_LIMIT: Duration = Duration::from_secs(20);
-const PATH_START: &str = "<<workstation-path>>";
-const PATH_END: &str = "<</workstation-path>>";
+const VARIABLES_START: &str = "<<workstation-variables>>";
+const VARIABLES_END: &str = "<</workstation-variables>>";
 const SHIM_PROGRAMS: &[&str] = &["mise", "rtx", "asdf", "volta-shim", "proto", "rustup"];
 
 #[derive(Default)]
@@ -106,12 +107,20 @@ pub fn find() -> (Vec<Installed>, Vec<String>) {
 }
 
 pub fn login_path() -> Option<String> {
+    login_variables()
+        .remove("PATH")
+        .filter(|path| !path.is_empty())
+}
+
+pub fn login_variables() -> BTreeMap<String, String> {
     let mut command = Command::new(login_shell());
     command
         .args([
             "-l",
             "-c",
-            &format!("printf '\\n%s%s%s\\n' '{PATH_START}' \"$PATH\" '{PATH_END}'"),
+            &format!(
+                "printf '\\n%s\\0' '{VARIABLES_START}'; env -0; printf '%s' '{VARIABLES_END}'"
+            ),
         ])
         .env_clear()
         .current_dir("/");
@@ -120,11 +129,21 @@ pub fn login_path() -> Option<String> {
             command.env(name, value);
         }
     }
-    let out = deadline::run(&mut command, SHELL_LIMIT).ok()?;
-    let text = String::from_utf8_lossy(&out.stdout);
-    let (_, rest) = text.rsplit_once(PATH_START)?;
-    let (path, _) = rest.split_once(PATH_END)?;
-    (!path.is_empty()).then(|| path.to_string())
+    let Ok(out) = deadline::run(&mut command, SHELL_LIMIT) else {
+        return BTreeMap::new();
+    };
+    listed_variables(&String::from_utf8_lossy(&out.stdout))
+}
+
+fn listed_variables(printed: &str) -> BTreeMap<String, String> {
+    printed
+        .rsplit_once(VARIABLES_START)
+        .and_then(|(_, rest)| rest.split_once(VARIABLES_END))
+        .map_or("", |(listed, _)| listed)
+        .split('\0')
+        .filter_map(|entry| entry.split_once('='))
+        .map(|(name, value)| (name.to_string(), value.to_string()))
+        .collect()
 }
 
 fn login_shell() -> OsString {
