@@ -20,6 +20,7 @@ pub mod disk_usage;
 #[cfg(target_os = "macos")]
 mod display_list;
 mod installed_command;
+mod mcp_expansion;
 mod mcp_probe;
 mod mcp_redaction;
 pub mod mcp_servers;
