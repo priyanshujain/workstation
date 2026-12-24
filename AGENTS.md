@@ -22,6 +22,7 @@
 - Get an Opus 5.6 agent at low effort to review all development work before you call it done. During long work, get one every 2 hours too.
 - All work is reproducible and program-driven: the result comes from committed code, Nix configuration or CI that can
   run again on a fresh machine. This includes credentials, CI secrets, signing, permissions and cleanup.
+- Before you update an app that controls the keyboard, network, login or display, say what can break and get a separate yes. Update it alone, then check that it works before you do anything else.
 - Never do a one-time manual step or leave hand-made state, unless I explicitly ask for a one-time step.
 
 ## Coding Guidelines
