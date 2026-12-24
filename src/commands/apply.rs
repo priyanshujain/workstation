@@ -152,6 +152,7 @@ pub fn sync(target: &Target, pins: Option<Pins>, named: &[String], dry_run: bool
         stale_daemons::restart_unused();
         collect_garbage();
         super::updates::refresh(target);
+        check_mcp_servers();
         return Ok(());
     };
     let inputs = pins::select(target, pins, named)?;
@@ -161,7 +162,12 @@ pub fn sync(target: &Target, pins: Option<Pins>, named: &[String], dry_run: bool
     collect_garbage();
     let committed = pins::commit_lock(target, &inputs);
     super::updates::refresh(target);
+    check_mcp_servers();
     committed
+}
+
+fn check_mcp_servers() {
+    let _ = worker::request(&worker::Places::default(), "mcp");
 }
 
 pub fn switch(target: &Target) -> Result<()> {
