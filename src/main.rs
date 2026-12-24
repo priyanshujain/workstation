@@ -8,8 +8,9 @@ use tracing_subscriber::EnvFilter;
 use std::io::IsTerminal;
 
 use cli::{
-    AgentsCommand, BackupCommand, Cli, Commands, DiskCommand, ResourcePeriod, ResourcesCommand,
-    SelfCommand, ShareCommand, ShareMode, TabsCommand, TasksCommand, UpdatesCommand,
+    AgentsCommand, BackupCommand, Cli, Commands, DiskCommand, McpCommand, ResourcePeriod,
+    ResourcesCommand, SelfCommand, ShareCommand, ShareMode, TabsCommand, TasksCommand,
+    UpdatesCommand,
 };
 #[cfg(target_os = "macos")]
 use cli::{AppCommand, DisplayCommand, PackagesCommand, PermissionsCommand};
@@ -87,6 +88,9 @@ fn main() -> anyhow::Result<()> {
         Commands::Outdated { flake } => {
             commands::outdated::run(&commands::apply::Target::parse(&flake)?)?;
         }
+        Commands::Mcp {
+            sub: McpCommand::Check,
+        } => commands::mcp::check()?,
         Commands::Updates { sub, flake } => match sub {
             None => commands::updates::show()?,
             Some(UpdatesCommand::Check) => commands::updates::check(&flake)?,

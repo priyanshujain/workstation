@@ -89,6 +89,12 @@ pub enum UpdatesCommand {
 }
 
 #[derive(Subcommand)]
+pub enum McpCommand {
+    /// Start each configured server and save which ones answer (what the background task runs)
+    Check,
+}
+
+#[derive(Subcommand)]
 pub enum TasksCommand {
     /// Run one task now
     Run { name: String },
@@ -214,6 +220,12 @@ pub enum Commands {
         /// How far back the report looks
         #[arg(long, value_enum, default_value = "day")]
         period: ResourcePeriod,
+    },
+
+    /// Claude Code MCP servers, and whether each one starts
+    Mcp {
+        #[command(subcommand)]
+        sub: McpCommand,
     },
 
     /// Background tasks Workstation runs, and how each last went
