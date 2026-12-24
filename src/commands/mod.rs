@@ -13,6 +13,7 @@ pub mod disk_clean;
 pub mod display;
 pub mod doctor;
 pub mod garbage;
+pub mod mcp;
 pub mod outdated;
 #[cfg(target_os = "macos")]
 pub mod packages;
