@@ -20,6 +20,7 @@ pub mod disk_usage;
 #[cfg(target_os = "macos")]
 mod display_list;
 mod installed_command;
+mod mcp_probe;
 pub mod merged_settings;
 mod open_tabs;
 #[cfg(not(target_os = "macos"))]
