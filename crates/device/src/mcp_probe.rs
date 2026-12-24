@@ -10,14 +10,14 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::mcp_redaction;
+
 const INITIALIZE: &str = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"workstation","version":"1"}}}"#;
 const POLL: Duration = Duration::from_millis(50);
 const DRAIN: Duration = Duration::from_secs(1);
 const GRACE: Duration = Duration::from_secs(1);
 const PROCESS_LIST_LIMIT: Duration = Duration::from_secs(5);
 const LONGEST_REASON: usize = 200;
-const SHORTEST_SECRET: usize = 4;
-const SHORTEST_SECRET_WORD: usize = 8;
 const LARGEST_LINE: u64 = 1 << 20;
 const KEPT_LINES: usize = 500;
 
@@ -36,6 +36,12 @@ pub enum Outcome {
     Healthy,
     Failed { reason: String },
     Silent { seconds: u64 },
+}
+
+enum Answer {
+    Healthy,
+    Failed { line: Option<String>, how: String },
+    Silent,
 }
 
 enum Line {
@@ -74,13 +80,18 @@ pub fn probe(server: &Server, search_path: &OsString, limit: Duration) -> Outcom
             };
         }
     };
-    let outcome = answer(&mut child, &lines, limit);
+    let answer = answer(&mut child, &lines, limit);
     stop(&mut child);
-    match outcome {
-        Outcome::Failed { reason } => Outcome::Failed {
-            reason: shortened(&redacted(reason, server)),
+    match answer {
+        Answer::Healthy => Outcome::Healthy,
+        Answer::Silent => Outcome::Silent {
+            seconds: limit.as_secs(),
         },
-        other => other,
+        Answer::Failed { line, how } => Outcome::Failed {
+            reason: line
+                .and_then(|line| mcp_redaction::shown(&line, server, &[]))
+                .map_or(how, |line| shortened(&line)),
+        },
     }
 }
 
@@ -137,7 +148,7 @@ fn read_lines(
     });
 }
 
-fn answer(child: &mut Child, lines: &Receiver<Line>, limit: Duration) -> Outcome {
+fn answer(child: &mut Child, lines: &Receiver<Line>, limit: Duration) -> Answer {
     let deadline = Instant::now() + limit;
     let mut errors = Vec::new();
     let mut chatter = Vec::new();
@@ -145,7 +156,7 @@ fn answer(child: &mut Child, lines: &Receiver<Line>, limit: Duration) -> Outcome
     loop {
         match lines.recv_timeout(POLL) {
             Ok(Line::Out(line)) => match response(&line) {
-                Some(outcome) => return outcome,
+                Some(answer) => return answer,
                 None => keep(&mut chatter, line),
             },
             Ok(Line::Err(line)) => keep(&mut errors, line),
@@ -164,15 +175,11 @@ fn answer(child: &mut Child, lines: &Receiver<Line>, limit: Duration) -> Outcome
                 Some(code) => format!("exited with status {code} before it answered"),
                 None => "stopped before it answered".into(),
             };
-            let reason = useful_line(&errors)
-                .or_else(|| useful_line(&chatter))
-                .unwrap_or(how);
-            return Outcome::Failed { reason };
+            let line = useful_line(&errors).or_else(|| useful_line(&chatter));
+            return Answer::Failed { line, how };
         }
         if Instant::now() >= deadline || interrupted() {
-            return Outcome::Silent {
-                seconds: limit.as_secs(),
-            };
+            return Answer::Silent;
         }
     }
 }
@@ -184,20 +191,18 @@ fn keep(lines: &mut Vec<String>, line: String) {
     lines.push(line);
 }
 
-fn response(line: &str) -> Option<Outcome> {
+fn response(line: &str) -> Option<Answer> {
     let message: Value = serde_json::from_str(line).ok()?;
     if message["id"] != 1 {
         return None;
     }
     if message.get("result").is_some() {
-        return Some(Outcome::Healthy);
+        return Some(Answer::Healthy);
     }
     let error = message.get("error")?;
-    Some(Outcome::Failed {
-        reason: error["message"]
-            .as_str()
-            .unwrap_or("answered initialize with an error")
-            .to_string(),
+    Some(Answer::Failed {
+        line: error["message"].as_str().map(String::from),
+        how: "answered initialize with an error".into(),
     })
 }
 
@@ -221,36 +226,6 @@ fn useful_line(lines: &[String]) -> Option<String> {
         .or_else(|| outside_traces().find(|line| line.to_lowercase().contains("error")))
         .or_else(|| outside_traces().next())
         .map(|line| line.trim().to_string())
-}
-
-fn redacted(reason: String, server: &Server) -> String {
-    let values = server
-        .env
-        .values()
-        .map(String::as_str)
-        .filter(|value| value.len() >= SHORTEST_SECRET);
-    let arguments = server
-        .args
-        .iter()
-        .filter_map(|arg| match arg.split_once('=') {
-            Some((_, value)) => Some(value),
-            None => (!arg.starts_with('-')).then_some(arg.as_str()),
-        });
-    let words = server
-        .env
-        .values()
-        .chain(&server.args)
-        .flat_map(|text| text.split_whitespace())
-        .filter(|word| !word.starts_with('-'))
-        .filter(|word| word.len() >= SHORTEST_SECRET_WORD);
-    let mut secrets: Vec<&str> = values
-        .chain(arguments.filter(|value| value.len() >= SHORTEST_SECRET))
-        .chain(words)
-        .collect();
-    secrets.sort_by_key(|secret| std::cmp::Reverse(secret.len()));
-    secrets
-        .into_iter()
-        .fold(reason, |text, secret| text.replace(secret, "[hidden]"))
 }
 
 fn shortened(reason: &str) -> String {
@@ -331,9 +306,15 @@ mod tests {
 
     #[test]
     fn a_crash_reports_its_error_without_the_stack_or_the_secrets() {
-        let server = shell(
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("server.sh");
+        std::fs::write(
+            &file,
             r#"printf 'throw new Error(\n  ^\nError: bad token %s\n    at main (cli.js:1)\nNode.js v24\n' "$TOKEN" >&2; exit 1"#,
-        );
+        )
+        .unwrap();
+        let mut server = shell("");
+        server.args = vec![file.display().to_string()];
 
         assert_eq!(
             run(&server, 10),
