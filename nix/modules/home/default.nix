@@ -357,7 +357,7 @@ in
       };
       services.workstation.tasks.mcp = {
         title = "MCP servers";
-        description = "Starts each MCP server that Claude Code runs on this machine, asks it to initialize, and stops it again. It saves which ones did not answer.";
+        description = "Starts each user level stdio MCP server of Claude Code, asks it to initialize, and stops it again. It saves which ones did not answer. It does not check project or remote servers.";
         command = [ wsctl "mcp" "check" ];
         interval = lib.mkDefault (60 * 60);
       };

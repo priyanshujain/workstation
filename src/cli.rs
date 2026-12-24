@@ -90,7 +90,7 @@ pub enum UpdatesCommand {
 
 #[derive(Subcommand)]
 pub enum McpCommand {
-    /// Start each configured server and save which ones answer (what the background task runs)
+    /// Start each user level stdio server and save which ones answer (what the background task runs)
     Check,
 }
 
@@ -222,7 +222,7 @@ pub enum Commands {
         period: ResourcePeriod,
     },
 
-    /// Claude Code MCP servers, and whether each one starts
+    /// Claude Code user level stdio MCP servers, and whether each one starts
     Mcp {
         #[command(subcommand)]
         sub: McpCommand,
