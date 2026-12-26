@@ -13,10 +13,33 @@ struct Rules {
     types: BTreeMap<String, String>,
     #[serde(default)]
     replace: BTreeMap<String, String>,
+    #[serde(default)]
+    schemes: BTreeMap<String, String>,
+}
+
+pub enum Target {
+    ContentType(String),
+    Scheme(String),
+}
+
+impl Target {
+    fn handler(&self) -> Option<String> {
+        match self {
+            Target::ContentType(found) => launch_services::handler(found),
+            Target::Scheme(scheme) => launch_services::scheme_handler(scheme),
+        }
+    }
+
+    fn set_handler(&self, bundle_id: &str) -> Result<()> {
+        match self {
+            Target::ContentType(found) => launch_services::set_handler(found, bundle_id),
+            Target::Scheme(scheme) => launch_services::set_scheme_handler(scheme, bundle_id),
+        }
+    }
 }
 
 pub struct Mismatch {
-    pub content_type: String,
+    pub target: Target,
     pub label: String,
     pub current: Option<String>,
     pub wanted: String,
@@ -126,21 +149,34 @@ pub fn report() -> Result<Option<Report>> {
             unmapped.push(format!("macOS will not reassign {base}"));
         }
     }
-    let mismatches = wanted
-        .iter()
-        .filter_map(|(found, (app, label))| {
-            let current = launch_services::handler(found);
-            let matches = current.as_deref().is_some_and(|c| same_app(c, app));
-            (!matches).then(|| Mismatch {
-                content_type: found.clone(),
-                label: label.clone(),
+    let mut targets: Vec<_> = wanted
+        .into_iter()
+        .map(|(found, (app, label))| (Target::ContentType(found), app, label))
+        .collect();
+    for (scheme, app) in &rules.schemes {
+        if launch_services::is_scheme(scheme) {
+            let target = Target::Scheme(scheme.clone());
+            targets.push((target, app.clone(), scheme.clone()));
+        } else {
+            unmapped.push(format!("{scheme} is not a URL scheme"));
+        }
+    }
+    let managed = targets.len();
+    let mismatches = targets
+        .into_iter()
+        .filter_map(|(target, wanted, label)| {
+            let current = target.handler();
+            let matches = current.as_deref().is_some_and(|c| same_app(c, &wanted));
+            (!matches).then_some(Mismatch {
+                target,
+                label,
                 current,
-                wanted: app.clone(),
+                wanted,
             })
         })
         .collect();
     Ok(Some(Report {
-        managed: wanted.len(),
+        managed,
         mismatches,
         unmapped,
     }))
@@ -159,23 +195,28 @@ pub fn run(yes: bool) -> Result<()> {
     let report = report()?
         .with_context(|| format!("no default apps declared in {}", rules_path().display()))?;
     if report.mismatches.is_empty() {
-        println!("all {} types open in their declared app", report.managed);
+        println!(
+            "all {} types and schemes open in their declared app",
+            report.managed
+        );
         return Ok(());
     }
     for mismatch in &report.mismatches {
         println!("  {}", describe(mismatch));
     }
     println!(
-        "macOS asks once per type; choose the new app in each of the {} dialogs.",
+        "macOS asks once per change; choose the new app in each of the {} dialogs.",
         report.mismatches.len()
     );
     if !confirm(yes, "Set them now?")? {
         return Ok(());
     }
     for mismatch in &report.mismatches {
-        match launch_services::set_handler(&mismatch.content_type, &mismatch.wanted) {
+        match mismatch.target.set_handler(&mismatch.wanted) {
             Ok(())
-                if launch_services::handler(&mismatch.content_type)
+                if mismatch
+                    .target
+                    .handler()
                     .is_some_and(|h| same_app(&h, &mismatch.wanted)) =>
             {
                 println!("{} {}", style("✓").green(), mismatch.label);

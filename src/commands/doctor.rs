@@ -1022,13 +1022,16 @@ mod os {
                 details: unmapped.collect(),
                 ..Check::pass(
                     "default apps",
-                    format!("{} types open in their declared app", report.managed),
+                    format!(
+                        "{} types and schemes open in their declared app",
+                        report.managed
+                    ),
                 )
             });
         }
         Ok(Check::fail(
             "default apps",
-            "types open in the wrong app, run wsctl default-apps",
+            "types or schemes open in the wrong app, run wsctl default-apps",
             report
                 .mismatches
                 .iter()
