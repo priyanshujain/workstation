@@ -137,7 +137,36 @@ pub fn handler(identifier: &str) -> Option<String> {
     if found.is_null() {
         return None;
     }
-    let url = send_with(workspace(), "URLForApplicationToOpenContentType:", found);
+    bundle_at(send_with(
+        workspace(),
+        "URLForApplicationToOpenContentType:",
+        found,
+    ))
+}
+
+pub fn is_scheme(scheme: &str) -> bool {
+    scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+        && scheme
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c))
+}
+
+pub fn scheme_handler(scheme: &str) -> Option<String> {
+    if !is_scheme(scheme) {
+        return None;
+    }
+    let probe = send_with(
+        class("NSURL"),
+        "URLWithString:",
+        ns_string(&format!("{scheme}:")),
+    );
+    if probe.is_null() {
+        return None;
+    }
+    bundle_at(send_with(workspace(), "URLForApplicationToOpenURL:", probe))
+}
+
+fn bundle_at(url: Id) -> Option<String> {
     if url.is_null() {
         return None;
     }
@@ -202,13 +231,31 @@ unsafe extern "C" fn finished(_block: *const Block, error: Id) {
 }
 
 pub fn set_handler(identifier: &str, bundle_id: &str) -> Result<()> {
-    let app = app_url(bundle_id);
-    if app.is_null() {
-        bail!("{bundle_id} is not installed");
-    }
     let found = content_type(identifier);
     if found.is_null() {
         bail!("macOS does not know {identifier}");
+    }
+    set_default_application(
+        "setDefaultApplicationAtURL:toOpenContentType:completionHandler:",
+        found,
+        identifier,
+        bundle_id,
+    )
+}
+
+pub fn set_scheme_handler(scheme: &str, bundle_id: &str) -> Result<()> {
+    set_default_application(
+        "setDefaultApplicationAtURL:toOpenURLsWithScheme:completionHandler:",
+        ns_string(scheme),
+        scheme,
+        bundle_id,
+    )
+}
+
+fn set_default_application(selector: &str, subject: Id, name: &str, bundle_id: &str) -> Result<()> {
+    let app = app_url(bundle_id);
+    if app.is_null() {
+        bail!("{bundle_id} is not installed");
     }
     let block: &'static Block = Box::leak(Box::new(Block {
         isa: &raw const _NSConcreteGlobalBlock,
@@ -221,19 +268,11 @@ pub fn set_handler(identifier: &str, bundle_id: &str) -> Result<()> {
     FAILURE.store(ptr::null_mut(), Ordering::SeqCst);
     let set: unsafe extern "C" fn(Id, Sel, Id, Id, *const Block) =
         unsafe { std::mem::transmute(objc_msgSend as *const ()) };
-    unsafe {
-        set(
-            workspace(),
-            sel("setDefaultApplicationAtURL:toOpenContentType:completionHandler:"),
-            app,
-            found,
-            block,
-        )
-    };
+    unsafe { set(workspace(), sel(selector), app, subject, block) };
     let deadline = Instant::now() + Duration::from_secs(600);
     while !FINISHED.load(Ordering::SeqCst) {
         if Instant::now() > deadline {
-            bail!("no answer to the dialog for {identifier}");
+            bail!("no answer to the dialog for {name}");
         }
         unsafe { CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.25, 1) };
     }
@@ -241,7 +280,7 @@ pub fn set_handler(identifier: &str, bundle_id: &str) -> Result<()> {
     if !error.is_null() {
         let reason = rust_string(send(error, "localizedDescription"));
         return Err(anyhow::anyhow!(reason.unwrap_or_default()))
-            .context(format!("macOS kept the old handler for {identifier}"));
+            .context(format!("macOS kept the old handler for {name}"));
     }
     Ok(())
 }
