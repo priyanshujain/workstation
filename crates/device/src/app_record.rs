@@ -41,6 +41,7 @@ pub struct Listed {
 pub struct DefaultApp {
     pub app: AppRef,
     pub types: usize,
+    pub schemes: usize,
 }
 
 #[derive(Serialize)]
@@ -164,6 +165,6 @@ pub fn in_order(mut packages: Vec<Listed>) -> Vec<Listed> {
 }
 
 pub fn by_types(mut apps: Vec<DefaultApp>) -> Vec<DefaultApp> {
-    apps.sort_by_key(|group| std::cmp::Reverse(group.types));
+    apps.sort_by_key(|group| std::cmp::Reverse(group.types + group.schemes));
     apps
 }

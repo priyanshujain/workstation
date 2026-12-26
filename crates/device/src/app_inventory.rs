@@ -250,13 +250,19 @@ fn casks() -> Vec<DeclaredCask> {
 }
 
 fn default_apps(rules: &DefaultAppRules, app_of: &dyn Fn(&str) -> AppRef) -> Vec<DefaultApp> {
-    let mut by_app: BTreeMap<String, usize> = BTreeMap::new();
+    let mut by_app: BTreeMap<String, (usize, usize)> = BTreeMap::new();
     for app in rules.types.values() {
-        *by_app.entry(app.clone()).or_default() += 1;
+        by_app.entry(app.clone()).or_default().0 += 1;
     }
-    let grouped = by_app.into_iter().map(|(app, types)| DefaultApp {
-        app: app_of(&app),
-        types,
-    });
+    for app in rules.schemes.values() {
+        by_app.entry(app.clone()).or_default().1 += 1;
+    }
+    let grouped = by_app
+        .into_iter()
+        .map(|(app, (types, schemes))| DefaultApp {
+            app: app_of(&app),
+            types,
+            schemes,
+        });
     by_types(grouped.collect())
 }

@@ -129,6 +129,7 @@ fn default_apps(desktop: &[DesktopApp]) -> Vec<DefaultApp> {
             .find(|app| app.id() == id)
             .map_or_else(|| AppRef::not_installed(id), DesktopApp::to_ref),
         types: kinds.len() + default_types::extensions(&kinds).len(),
+        schemes: 0,
     });
     by_types(grouped.collect())
 }
