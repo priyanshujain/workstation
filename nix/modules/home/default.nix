@@ -160,6 +160,12 @@ in
         description = "Apps that must not stay a default handler, each mapped to the app that takes the types it holds (macOS).";
         example = { "com.apple.TextEdit" = "dev.zed.Zed"; };
       };
+      schemes = lib.mkOption {
+        type = lib.types.attrsOf lib.types.str;
+        default = { };
+        description = "URL schemes, each mapped to the bundle id of the app that opens it (macOS).";
+        example = { mailto = "studio.margin.mail"; };
+      };
     };
 
     xcode = {
@@ -468,7 +474,7 @@ in
       xdg.configFile."rex/workstation-share.lua".source = ./workstation-share.lua;
     })
 
-    (lib.mkIf (isDarwin && (cfg.defaultApps.types != { } || cfg.defaultApps.replace != { })) {
+    (lib.mkIf (isDarwin && (cfg.defaultApps.types != { } || cfg.defaultApps.replace != { } || cfg.defaultApps.schemes != { })) {
       xdg.configFile."workstation/default-apps.json".text = builtins.toJSON cfg.defaultApps;
     })
 
