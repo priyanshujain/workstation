@@ -175,7 +175,8 @@ export function appDetailPage(id, { host, go }) {
       section = target
     },
     async refresh() {
-      const [found, inventory] = await Promise.all([host.appDetail(key), inventoryNow(host)])
+      const [detail, inventory] = await Promise.all([host.appDetail(key), inventoryNow(host)])
+      const found = { ...detail, schemes: detail.schemes ?? [] }
       const view = JSON.stringify([found, listing(found.app, inventory), inventory.merges])
       if (view === shown) return
       shown = view
