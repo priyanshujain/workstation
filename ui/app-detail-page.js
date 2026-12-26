@@ -37,7 +37,10 @@ export function appLink(host, app, note, value, go) {
   return node
 }
 
-export const typeCount = (count) => (count === 1 ? '1 file type' : `${count} file types`)
+const counted = (count, noun) => (count === 1 ? `1 ${noun}` : `${count} ${noun}s`)
+
+export const claimCount = (types, schemes) =>
+  [types && counted(types, 'file type'), schemes && counted(schemes, 'link type')].filter(Boolean).join(', ')
 
 const listing = (app, inventory) => [...inventory.apps, ...inventory.packages].find((found) => found.key === app.key)
 
@@ -67,11 +70,12 @@ function location(path) {
 }
 
 function defaultsSummary(found) {
-  const all = [...found.extensions, ...found.contentTypes]
+  const files = [...found.extensions, ...found.contentTypes]
+  const all = [...files, ...found.schemes]
   const elsewhere = all.filter((kind) => kind.state === 'other' || kind.state === 'unset').length
   const stuck = all.filter((kind) => kind.state === 'fixed' || kind.state === 'unknown').length
   const open = elsewhere ? `${elsewhere} open in another app right now` : `All ${stuck ? 'others ' : ''}open in ${found.app.name} right now`
-  const node = row('Default for', typeCount(all.length), stuck ? `${stuck} cannot be assigned. ${open}` : open)
+  const node = row('Default for', claimCount(files.length, found.schemes.length), stuck ? `${stuck} cannot be assigned. ${open}` : open)
   if (elsewhere) node.querySelector('small').classList.add('warning')
   return node
 }
@@ -91,7 +95,7 @@ function details(found, inventory) {
   const rows = [row('Declared by', source, note)]
   if (found.app.bundleId) rows.push(row('App ID', make('span', 'value mono selectable', found.app.bundleId)))
   if (found.app.path) rows.push(location(found.app.path))
-  if (found.extensions.length || found.contentTypes.length) rows.push(defaultsSummary(found))
+  if (found.extensions.length || found.contentTypes.length || found.schemes.length) rows.push(defaultsSummary(found))
   if (found.size) rows.push(row('Size on disk', found.size.text))
   if (found.lastUsed) rows.push(row('Last used', ago(found.lastUsed)))
   rows.push(
@@ -137,6 +141,13 @@ function contentTypes(found) {
   return [header, card(...found.contentTypes.map(typeRow))]
 }
 
+function schemes(found) {
+  if (!found.schemes.length) return []
+  const header = heading('Link Types')
+  header.append(make('span', 'count', String(found.schemes.length)))
+  return [header, card(...found.schemes.map(typeRow))]
+}
+
 function replacements(host, found, go) {
   const parts = []
   if (found.replaces.length) parts.push(heading('Replaces'), card(...found.replaces.map((app) => appLink(host, app, `Files that open in ${app.name} open in ${found.app.name} instead`, null, go))))
@@ -173,6 +184,7 @@ export function appDetailPage(id, { host, go }) {
         ...details(found, inventory),
         ...extensions(found),
         ...contentTypes(found),
+        ...schemes(found),
         ...replacements(host, found, go),
         ...merges(host, found, inventory),
       )

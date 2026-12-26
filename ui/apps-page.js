@@ -1,4 +1,4 @@
-import { appLink, appPageId, typeCount } from './app-detail-page.js'
+import { appLink, appPageId, claimCount } from './app-detail-page.js'
 import { SOURCES, loadInventory, mergeCard, sourceOf } from './app-declarations.js'
 import { card, heading, make, quiet } from './elements.js'
 
@@ -21,7 +21,7 @@ export function appsPage({ host, go }) {
     return [
       heading('Default Apps'),
       card(
-        ...inventory.defaultApps.map((group) => appLink(host, group.app, typeCount(group.types), null, go)),
+        ...inventory.defaultApps.map((group) => appLink(host, group.app, claimCount(group.types, group.schemes), null, go)),
         ...inventory.replaced.map((swap) => appLink(host, swap.from, `Replaced by ${swap.to.name}`, null, go)),
       ),
     ]
