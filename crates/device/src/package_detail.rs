@@ -63,6 +63,7 @@ fn detail(app: AppRef, origin: Origin) -> AppDetail {
             .map(|(extension, kind)| handled(extension, kind))
             .collect(),
         content_types: own.iter().map(|kind| handled(kind, kind)).collect(),
+        schemes: Vec::new(),
         replaces: Vec::new(),
         replaced_by: None,
         origin,

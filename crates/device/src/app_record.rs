@@ -55,6 +55,7 @@ pub struct AppDetail {
     pub app: AppRef,
     pub extensions: Vec<Handled>,
     pub content_types: Vec<Handled>,
+    pub schemes: Vec<Handled>,
     pub replaces: Vec<AppRef>,
     pub replaced_by: Option<AppRef>,
     #[serde(flatten)]
@@ -140,6 +141,7 @@ impl AppDetail {
             app: AppRef::package(name),
             extensions: Vec::new(),
             content_types: Vec::new(),
+            schemes: Vec::new(),
             replaces: Vec::new(),
             replaced_by: None,
             origin,

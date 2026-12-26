@@ -19,6 +19,8 @@ pub struct DefaultAppRules {
     pub types: BTreeMap<String, String>,
     #[serde(default)]
     pub replace: BTreeMap<String, String>,
+    #[serde(default)]
+    pub schemes: BTreeMap<String, String>,
 }
 
 pub fn app_named(bundle_id: &str) -> AppRef {
@@ -89,6 +91,12 @@ pub fn read(key: &str) -> Result<AppDetail, String> {
                 .into_iter()
                 .map(|kind| handled(kind, Some(kind.clone()), &same))
                 .collect(),
+            schemes: rules
+                .schemes
+                .iter()
+                .filter(|(_, owner)| same(owner))
+                .map(|(scheme, _)| handled_scheme(scheme, &same))
+                .collect(),
             replaces: rules
                 .replace
                 .iter()
@@ -111,6 +119,7 @@ fn declares(rules: &DefaultAppRules, bundle_id: &str) -> bool {
         .values()
         .chain(rules.replace.keys())
         .chain(rules.replace.values())
+        .chain(rules.schemes.values())
         .any(|named| named == bundle_id)
 }
 
@@ -164,6 +173,21 @@ fn handled(key: &str, content_type: Option<String>, same: &dyn Fn(&str) -> bool)
     Handled {
         key: key.to_string(),
         description,
+        state,
+        opens_in,
+    }
+}
+
+fn handled_scheme(scheme: &str, same: &dyn Fn(&str) -> bool) -> Handled {
+    let (state, opens_in) = match launch_services::scheme_handler(scheme) {
+        _ if !launch_services::is_scheme(scheme) => ("unknown", None),
+        None => ("unset", None),
+        Some(current) if same(&current) => ("matches", None),
+        Some(current) => ("other", Some(app_named(&current).name)),
+    };
+    Handled {
+        key: scheme.to_string(),
+        description: None,
         state,
         opens_in,
     }
