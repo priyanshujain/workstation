@@ -1,4 +1,5 @@
 use std::cell::{OnceCell, RefCell};
+use std::time::Duration;
 
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
@@ -24,6 +25,7 @@ use crate::window;
 const WIDTH: f64 = 290.0;
 const BAR_HEIGHT: f64 = 6.0;
 const COLOURED_KINDS: usize = 3;
+const WATCH_EVERY: Duration = Duration::from_secs(5);
 
 thread_local! {
     static TRAY: OnceCell<Tray> = const { OnceCell::new() };
@@ -123,31 +125,43 @@ pub fn create(app: &AppHandle) {
     menu.setDelegate(Some(objc2::runtime::ProtocolObject::from_ref(&*controller)));
 
     let item = NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength);
-    if let Some(button) = item.button(mtm) {
-        let icon = NSData::with_bytes(include_bytes!("../icons/tray.png"));
-        let icon = NSImage::initWithData(NSImage::alloc(), &icon).expect("the tray icon is a PNG");
-        icon.setSize(NSSize::new(22.0, 22.0));
-        icon.setTemplate(true);
-        button.setImage(Some(&icon));
-        button.setToolTip(Some(&NSString::from_str("Workstation")));
-    }
     item.setMenu(Some(&menu));
-    TRAY.with(|tray| tray.set(Tray { item, controller }).ok());
+    let tray = Tray { item, controller };
+    tray.show_remote_docker(false);
+    TRAY.with(|shown| shown.set(tray).ok());
     refresh(app);
+    watch_remote_docker(app);
+}
+
+fn watch_remote_docker(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let mut was_down = false;
+        loop {
+            if let Some(down) = device::remote_docker_is_down()
+                && down != was_down
+            {
+                was_down = down;
+                on_tray(&app, move |tray| tray.show_remote_docker(down));
+                refresh(&app);
+            }
+            std::thread::sleep(WATCH_EVERY);
+        }
+    });
 }
 
 fn refresh(app: &AppHandle) {
     let app = app.clone();
     std::thread::spawn(move || {
         let usage = DiskUsage::read();
-        let mut items = fleet::attention_here();
-        let line = attention_line(&[items.clone(), fleet::last_attention_elsewhere()].concat());
+        let items = [fleet::attention_here(), fleet::last_attention_elsewhere()].concat();
+        let line = attention_line(&items);
         on_tray(&app, move |tray| {
             show_disk(&tray.controller, Some(&usage));
             tray.show_attention(line);
         });
-        items.extend(fleet::attention_elsewhere());
-        let line = attention_line(&items);
+        let elsewhere = fleet::attention_elsewhere();
+        let line = attention_line(&[fleet::attention_here(), elsewhere].concat());
         on_tray(&app, move |tray| tray.show_attention(line));
     });
 }
@@ -168,6 +182,27 @@ fn show_disk(controller: &Controller, usage: Option<&DiskUsage>) {
 }
 
 impl Tray {
+    fn show_remote_docker(&self, down: bool) {
+        let (icon, tip) = if down {
+            (
+                &include_bytes!("../icons/tray-alert.png")[..],
+                "Workstation: Remote Docker is down",
+            )
+        } else {
+            (&include_bytes!("../icons/tray.png")[..], "Workstation")
+        };
+        let Some(button) = self.item.button(self.controller.mtm()) else {
+            return;
+        };
+        let icon = NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(icon))
+            .expect("the tray icon is a PNG");
+        icon.setSize(NSSize::new(22.0, 22.0));
+        icon.setTemplate(true);
+        button.setImage(Some(&icon));
+        button.setToolTip(Some(&NSString::from_str(tip)));
+        button.setAccessibilityLabel(Some(&NSString::from_str(tip)));
+    }
+
     fn show_attention(&self, line: Option<String>) {
         let state = self.controller.ivars();
         if *state.attention.borrow() == line {
