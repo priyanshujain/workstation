@@ -52,6 +52,18 @@ pub fn read(disk: &DiskUsage, now: u64, full_disk_access: Option<bool>) -> Vec<I
 
 fn of_job(row: &TaskRow, now: u64) -> Option<Item> {
     let page = format!("job-{}", row.name);
+    if let Some(outage) = &row.outage {
+        return Some(Item {
+            urgent: true,
+            title: format!("{} is down", row.title),
+            detail: outage.detail.clone(),
+            action: outage.action.clone(),
+            page,
+            kind: "failed",
+            url: None,
+            rank: 0,
+        });
+    }
     if row.is_failed() {
         let (action, kind) = if row.needs_full_disk_access {
             (

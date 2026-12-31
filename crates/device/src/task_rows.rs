@@ -3,7 +3,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::Serialize;
 use worker::{Entry, Phase, Places, Task};
 
+use crate::remote_docker::{self, Connection, Outage};
+
 const FAILED: &str = "failed";
+const RUNNING: &str = "running";
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -25,6 +28,8 @@ pub struct TaskRow {
     pub awake_for: Option<u64>,
     #[serde(skip)]
     pub declared: Option<u64>,
+    #[serde(skip)]
+    pub outage: Option<Outage>,
 }
 
 pub fn now() -> u64 {
@@ -38,9 +43,14 @@ pub fn read(places: &Places) -> Result<Vec<TaskRow>, impl std::fmt::Display + us
     worker::entries(places).map(|entries| {
         entries
             .into_iter()
-            .map(|entry| TaskRow::new(entry, places, now))
+            .map(|entry| TaskRow::new(entry, places, now).with_connection())
             .collect()
     })
+}
+
+pub fn remote_docker_is_down() -> Option<bool> {
+    let rows = read(&Places::default()).ok()?;
+    Some(rows.iter().any(|row| row.outage.is_some()))
 }
 
 impl TaskRow {
@@ -48,7 +58,7 @@ impl TaskRow {
         let (phase, since, status) = match &entry.phase {
             Phase::Waiting => ("waiting", None, "Waiting to run".into()),
             Phase::Running { since } => (
-                "running",
+                RUNNING,
                 Some(*since),
                 format!("Running for {}", worker::span(now.saturating_sub(*since))),
             ),
@@ -85,7 +95,29 @@ impl TaskRow {
             since,
             status,
             message,
+            outage: None,
         }
+    }
+
+    fn with_connection(mut self) -> Self {
+        if self.name != worker::remote_docker::TASK {
+            return self;
+        }
+        match remote_docker::connection() {
+            Connection::Up => {}
+            Connection::Reconnecting => {
+                self.phase = RUNNING;
+                self.status = "Reconnecting…".into();
+                self.message = None;
+            }
+            Connection::Down(outage) => {
+                self.phase = FAILED;
+                self.status.clone_from(&outage.status);
+                self.message = Some(format!("{} {}.", outage.detail, outage.action));
+                self.outage = Some(outage);
+            }
+        }
+        self
     }
 
     pub fn is_failed(&self) -> bool {
@@ -93,7 +125,7 @@ impl TaskRow {
     }
 
     pub fn is_running(&self) -> bool {
-        self.phase == "running"
+        self.phase == RUNNING
     }
 }
 
