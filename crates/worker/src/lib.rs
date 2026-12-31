@@ -1,6 +1,7 @@
 mod child;
 mod config;
 mod history;
+pub mod remote_docker;
 mod runner;
 mod schedule;
 mod status;
