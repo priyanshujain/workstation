@@ -3,7 +3,7 @@ use std::fs::File;
 use std::process::{Child, ExitStatus};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
 
@@ -11,11 +11,14 @@ use crate::Places;
 use crate::child;
 use crate::config::{Config, Task};
 use crate::history::{self, Run};
+use crate::remote_docker;
 use crate::schedule::{self, Watch};
 use crate::status::{Status, awake_seconds};
 
 const TICK: Duration = Duration::from_secs(1);
 const STABLE_SECS: u64 = 60;
+const CHECK_EVERY: Duration = Duration::from_secs(5);
+const HUNG_AFTER_CHECKS: u32 = 5;
 
 static SIGNALLED: AtomicBool = AtomicBool::new(false);
 
@@ -82,6 +85,8 @@ struct Slot {
     watch: Watch,
     child: Option<Child>,
     failures: u32,
+    checked: Instant,
+    missed_checks: u32,
 }
 
 impl Worker<'_> {
@@ -139,6 +144,8 @@ impl Worker<'_> {
                     status,
                     child: None,
                     failures: 0,
+                    checked: Instant::now(),
+                    missed_checks: 0,
                 },
             );
         }
@@ -150,6 +157,14 @@ impl Worker<'_> {
             let asked = std::fs::remove_file(self.places.request(name)).is_ok();
             if asked && slot.task.keep_running {
                 slot.halt(self.places, name);
+            }
+            if name == remote_docker::TASK && slot.is_hung() {
+                slot.end(
+                    self.places,
+                    name,
+                    false,
+                    "It did not respond, so Workstation restarted it",
+                );
             }
             if slot.child.is_some() {
                 continue;
@@ -169,6 +184,19 @@ impl Worker<'_> {
 }
 
 impl Slot {
+    fn is_hung(&mut self) -> bool {
+        if self.child.is_none() || self.checked.elapsed() < CHECK_EVERY {
+            return false;
+        }
+        self.missed_checks = if remote_docker::responds() {
+            0
+        } else {
+            self.missed_checks + 1
+        };
+        self.checked = Instant::now();
+        self.missed_checks >= HUNG_AFTER_CHECKS
+    }
+
     fn start(&mut self, places: &Places, name: &str, now: u64) {
         self.status = Status {
             started: Some(now),
@@ -176,6 +204,8 @@ impl Slot {
             started_awake: awake_seconds(),
             ..Status::default()
         };
+        self.checked = Instant::now();
+        self.missed_checks = 0;
         match child::spawn(&self.task, &places.log(name)) {
             Ok(child) => {
                 self.status.pid = Some(child.id());
@@ -221,12 +251,16 @@ impl Slot {
     }
 
     fn halt(&mut self, places: &Places, name: &str) {
+        self.end(places, name, true, "Stopped by Workstation");
+    }
+
+    fn end(&mut self, places: &Places, name: &str, success: bool, message: &str) {
         self.collect(places, name, now());
         if let Some(mut running) = self.child.take() {
             child::stop(&mut running);
             self.status.finished = Some(now());
-            self.status.success = Some(true);
-            self.status.message = Some("Stopped by Workstation".into());
+            self.status.success = Some(success);
+            self.status.message = Some(message.into());
             record(places, name, &self.status);
             self.status = Status::default();
             self.save(places, name);
