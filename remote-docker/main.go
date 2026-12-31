@@ -26,6 +26,15 @@ import (
 const (
 	remoteSocket = "/var/run/docker.sock"
 	hostName     = "host.docker.internal"
+	healthPath   = "/workstation/health"
+
+	probeEvery         = 3 * time.Second
+	longestProbe       = 10 * time.Second
+	longestProbeOnWake = 5 * time.Second
+	longestSilence     = 30 * time.Second
+	longestStall       = time.Minute
+	longestControl     = 10 * time.Second
+	longestAddress     = 5 * time.Second
 )
 
 var (
@@ -113,17 +122,21 @@ func superviseFileSync() {
 }
 
 func superviseTunnel() {
-	exec.Command("pkill", "-f", "ssh -M -S "+controlPath+" ").Run()
+	exec.Command("pkill", "-KILL", "-f", "ssh -M -S "+controlPath+" ").Run()
 	for {
 		os.Remove(upstreamPath)
 		os.Remove(controlPath)
-		tunnel := exec.Command("ssh", "-M", "-S", controlPath, "-N", "-T",
+		forgetPorts()
+		ctx, cancel := context.WithCancel(context.Background())
+		tunnel := exec.CommandContext(ctx, "ssh", "-M", "-S", controlPath, "-N", "-T",
 			"-o", "ControlPersist=no", "-o", "BatchMode=yes",
-			"-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=2",
+			"-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=2",
 			"-o", "ExitOnForwardFailure=yes", "-o", "StreamLocalBindUnlink=yes",
 			"-L", upstreamPath+":"+remoteSocket, remoteHost)
 		tunnel.Stderr = os.Stderr
 		if err := tunnel.Start(); err != nil {
+			cancel()
+			engine.failed(unreachable)
 			log.Print("ssh: ", err)
 			time.Sleep(time.Second)
 			continue
@@ -131,17 +144,123 @@ func superviseTunnel() {
 		tunnelLock.Lock()
 		currentTunnel = tunnel
 		tunnelLock.Unlock()
-		forgetPorts()
-		ctx, cancel := context.WithCancel(context.Background())
 		go watchContainers(ctx)
+		go watchTunnel(ctx, cancel)
 		log.Print("ssh tunnel ended: ", tunnel.Wait())
 		cancel()
+		engine.failed(unreachable)
 		time.Sleep(time.Second)
 	}
 }
 
+type problem string
+
+const (
+	unreachable problem = "unreachable"
+	unanswered  problem = "unanswered"
+	engineDown  problem = "engineDown"
+)
+
+type health struct {
+	lock     sync.Mutex
+	answered time.Time
+	checked  time.Time
+	problem  problem
+}
+
+var engine = health{answered: time.Now(), checked: time.Now(), problem: unreachable}
+
+func (health *health) succeeded() {
+	health.lock.Lock()
+	defer health.lock.Unlock()
+	health.answered = time.Now()
+	health.checked = health.answered
+	health.problem = ""
+}
+
+func (health *health) failed(problem problem) {
+	health.lock.Lock()
+	defer health.lock.Unlock()
+	health.problem = problem
+	health.checked = time.Now()
+}
+
+func (health *health) report(w http.ResponseWriter) {
+	health.lock.Lock()
+	defer health.lock.Unlock()
+	if time.Since(health.checked) > longestStall {
+		http.Error(w, "the check of the engine is stuck", http.StatusServiceUnavailable)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]any{
+		"host":          remoteHost,
+		"silentSeconds": int(time.Since(health.answered).Seconds()),
+		"problem":       health.problem,
+	})
+}
+
+func watchTunnel(ctx context.Context, restart context.CancelFunc) {
+	answered := time.Now()
+	for {
+		limit := longestProbe
+		if silentFor(answered) > longestSilence {
+			limit = longestProbeOnWake
+		}
+		err := pingEngine(ctx, limit)
+		if ctx.Err() != nil {
+			return
+		}
+		if err == nil {
+			answered = time.Now()
+			engine.succeeded()
+		} else {
+			engine.failed(problemOf(err))
+			if silentFor(answered) > longestSilence {
+				log.Printf("docker on %s does not answer, starting the ssh tunnel again: %v", remoteHost, err)
+				restart()
+				return
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(probeEvery):
+		}
+	}
+}
+
+// The monotonic clock stops while the Mac sleeps, the wall clock can be set back.
+func silentFor(since time.Time) time.Duration {
+	return max(time.Since(since), time.Now().Round(0).Sub(since.Round(0)))
+}
+
+func pingEngine(ctx context.Context, limit time.Duration) error {
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	request, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://docker/_ping", nil)
+	response, err := upstream.Do(request)
+	if err != nil {
+		return err
+	}
+	defer response.Body.Close()
+	_, err = io.Copy(io.Discard, response.Body)
+	return err
+}
+
+func problemOf(err error) problem {
+	var failed *net.OpError
+	switch {
+	case errors.As(err, &failed) && failed.Op == "dial":
+		return unreachable
+	case errors.Is(err, context.DeadlineExceeded):
+		return unanswered
+	}
+	return engineDown
+}
+
 func watchContainers(ctx context.Context) {
-	if err := runFor(ctx, "ssh", remoteHost, closeHome()); err != nil && ctx.Err() == nil {
+	if err := runOnHost(ctx, longestSilence, closeHome()); err != nil && ctx.Err() == nil {
 		log.Printf("%s on %s may be open to other accounts: %v", home, remoteHost, err)
 	}
 	for ctx.Err() == nil {
@@ -218,7 +337,9 @@ func syncPorts() {
 }
 
 func controlTunnel(action string, port int) error {
-	output, err := exec.Command("ssh", "-F", "none", "-S", controlPath, "-O", action,
+	ctx, cancel := context.WithTimeout(context.Background(), longestControl)
+	defer cancel()
+	output, err := exec.CommandContext(ctx, "ssh", "-F", "none", "-S", controlPath, "-O", action,
 		"-L", fmt.Sprintf("%d:127.0.0.1:%d", port, port), remoteHost).CombinedOutput()
 	if err != nil {
 		if strings.Contains(string(output), "Control socket") {
@@ -274,6 +395,10 @@ func dialUpstream() (duplex, error) {
 }
 
 func serve(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == healthPath {
+		engine.report(w)
+		return
+	}
 	started := false
 	if r.Method == http.MethodPost {
 		if createPath.MatchString(r.URL.Path) {
@@ -550,7 +675,9 @@ func macAddress() string {
 	if time.Since(addressFresh) < 30*time.Second {
 		return address
 	}
-	output, err := exec.Command("tailscale", "ip", "-4").Output()
+	ctx, cancel := context.WithTimeout(context.Background(), longestAddress)
+	defer cancel()
+	output, err := exec.CommandContext(ctx, "tailscale", "ip", "-4").Output()
 	if err != nil {
 		log.Print("tailscale ip: ", err)
 		return ""

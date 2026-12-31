@@ -400,7 +400,7 @@ func dropMirror(ctx context.Context, mirror session) {
 	}
 	log.Printf("ended %s, it is gone from the Mac", mirror.local)
 	if isCopy(mirror.remote) && filepath.Clean(mirror.remote) == mirror.remote {
-		if err := runFor(ctx, "ssh", remoteHost, "rm -rf "+quoted(mirror.remote)); err != nil {
+		if err := runOnHost(ctx, longestFlush, "rm -rf "+quoted(mirror.remote)); err != nil {
 			log.Print(err)
 		}
 	}
@@ -541,7 +541,7 @@ func createMirror(ctx context.Context, name, local, remote string) error {
 		if info, err := os.Stat(local); err != nil || !info.IsDir() {
 			parent = filepath.Dir(remote)
 		}
-		if err := runFor(ctx, "ssh", remoteHost, "mkdir -p "+quoted(parent)+" && "+closeHome()); err != nil {
+		if err := runOnHost(ctx, longestCommand, "mkdir -p "+quoted(parent)+" && "+closeHome()); err != nil {
 			return err
 		}
 		if err := runFor(ctx, "mutagen", "sync", "create", "--name", name, "--label", sessionLabel,
@@ -588,6 +588,13 @@ func closeHome() string {
 
 func quoted(path string) string {
 	return "'" + strings.ReplaceAll(path, "'", `'\''`) + "'"
+}
+
+func runOnHost(ctx context.Context, limit time.Duration, command string) error {
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	return runFor(ctx, "ssh", "-o", "BatchMode=yes", "-o", "ControlMaster=no", "-o", "ControlPath=none",
+		"-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=2", remoteHost, command)
 }
 
 func runFor(ctx context.Context, name string, args ...string) error {
